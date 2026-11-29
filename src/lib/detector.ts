@@ -7,6 +7,8 @@ import { DETECTION_ENDPOINT } from './config';
 
 export const HF_MODEL_NAME = 'prithivMLmods/deepfake-detector-model-v1';
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MODEL_UNAVAILABLE_MESSAGE =
+  'Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein';
 
 export const ALLOWED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 export const ALLOWED_VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'avi']);
@@ -60,7 +62,6 @@ export function validateMediaFile(
     };
   }
 
-  // Reject mismatched extension vs MIME when both exist
   if (ext && mime) {
     if (ALLOWED_IMAGE_EXTENSIONS.has(ext) && mime.startsWith('video/')) {
       return {
@@ -104,6 +105,7 @@ export interface TechnicalInspection {
   bitsPerPixel?: string;
   compressionAssessment: string;
   metadataStatus: string;
+  c2paStatus: string;
   metadataDetails: string[];
   inspectionSource: string;
   modelName: string;
@@ -119,13 +121,15 @@ export interface ForensicMetric {
 }
 
 export interface ForensicResult {
-  detected: boolean;
-  confidence: number;
+  status: 'ok' | 'unavailable';
+  detected?: boolean;
+  confidence?: number;
+  unavailableMessage?: string;
   modelName: string;
   topLabel?: string;
   videoFrameLimited?: boolean;
   framesAnalyzed?: number;
-  metrics: {
+  metrics?: {
     faces: ForensicMetric;
     pixels: ForensicMetric;
     shadows: ForensicMetric;
@@ -195,12 +199,14 @@ async function readDimensions(
 async function inspectClientBinaryHeaders(file: File): Promise<{
   hasExifMarker: boolean;
   hasXmpOrC2pa: boolean;
+  hasC2paMarker: boolean;
   hasIccProfile: boolean;
   detectedSoftwareHints: string[];
 }> {
   const hints: string[] = [];
   let hasExifMarker = false;
   let hasXmpOrC2pa = false;
+  let hasC2paMarker = false;
   let hasIccProfile = false;
 
   try {
@@ -217,11 +223,11 @@ async function inspectClientBinaryHeaders(file: File): Promise<{
     if (headerText.includes('Exif')) {
       hasExifMarker = true;
     }
-    if (
-      headerText.includes('http://ns.adobe.com/xap/') ||
-      headerText.includes('c2pa') ||
-      headerText.includes('JUMBF')
-    ) {
+    if (headerText.includes('c2pa') || headerText.includes('JUMBF')) {
+      hasC2paMarker = true;
+      hasXmpOrC2pa = true;
+    }
+    if (headerText.includes('http://ns.adobe.com/xap/')) {
       hasXmpOrC2pa = true;
     }
     if (headerText.includes('ICC_PROFILE')) {
@@ -258,6 +264,7 @@ async function inspectClientBinaryHeaders(file: File): Promise<{
   return {
     hasExifMarker,
     hasXmpOrC2pa,
+    hasC2paMarker,
     hasIccProfile,
     detectedSoftwareHints: hints,
   };
@@ -294,7 +301,6 @@ async function extractVideoFrames(file: File, maxFrames = 4): Promise<File[]> {
       return [];
     }
 
-    // Cap dimensions to keep per-frame payload light while preserving face detail
     const scale = Math.min(1, 1024 / Math.max(width, height));
     const targetW = Math.max(64, Math.round(width * scale));
     const targetH = Math.max(64, Math.round(height * scale));
@@ -314,7 +320,8 @@ async function extractVideoFrames(file: File, maxFrames = 4): Promise<File[]> {
 
     const frames: File[] = [];
     for (let i = 0; i < fractions.length; i++) {
-      const targetTime = duration > 0 ? Math.min(duration - 0.05, duration * fractions[i]) : 0;
+      const targetTime =
+        duration > 0 ? Math.min(duration - 0.05, duration * fractions[i]) : 0;
       if (targetTime > 0) {
         await new Promise<void>((resolve) => {
           const seekTimeout = window.setTimeout(() => resolve(), 3000);
@@ -346,8 +353,9 @@ async function extractVideoFrames(file: File, maxFrames = 4): Promise<File[]> {
 }
 
 interface ServerDetectionResponse {
-  detected: boolean;
-  confidence: number;
+  detected?: boolean;
+  confidence?: number;
+  unavailable?: boolean;
   model?: string;
   topLabel?: string;
   predictions?: Array<{ label: string; score: number }>;
@@ -355,9 +363,11 @@ interface ServerDetectionResponse {
   error?: string;
 }
 
-async function classifyImageViaServer(
-  imageFile: File
-): Promise<ServerDetectionResponse> {
+type ServerCallOutcome =
+  | { kind: 'ok'; data: Required<Pick<ServerDetectionResponse, 'detected' | 'confidence'>> & ServerDetectionResponse }
+  | { kind: 'unavailable'; metadata?: Record<string, unknown>; reason?: string };
+
+async function classifyImageViaServer(imageFile: File): Promise<ServerCallOutcome> {
   const formData = new FormData();
   formData.append('file', imageFile);
 
@@ -368,28 +378,50 @@ async function classifyImageViaServer(
       body: formData,
     });
   } catch {
-    throw new Error('Scan unavailable — please try again');
+    return { kind: 'unavailable', reason: MODEL_UNAVAILABLE_MESSAGE };
   }
 
   let data: ServerDetectionResponse | null = null;
   try {
     data = (await response.json()) as ServerDetectionResponse;
   } catch {
-    throw new Error('Scan unavailable — please try again');
+    return { kind: 'unavailable', reason: MODEL_UNAVAILABLE_MESSAGE };
   }
 
-  if (!response.ok || !data || typeof data.detected !== 'boolean') {
-    throw new Error(
-      data?.error && response.status === 400
-        ? data.error
-        : 'Scan unavailable — please try again'
-    );
+  // Only treat 400 validation errors as hard rejection
+  if (response.status === 400 && data?.error) {
+    throw new Error(data.error);
   }
 
-  return data;
+  if (
+    !response.ok ||
+    !data ||
+    data.unavailable ||
+    typeof data.detected !== 'boolean' ||
+    typeof data.confidence !== 'number'
+  ) {
+    return {
+      kind: 'unavailable',
+      metadata:
+        data?.metadata && typeof data.metadata === 'object'
+          ? data.metadata
+          : undefined,
+      reason: MODEL_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  return {
+    kind: 'ok',
+    data: {
+      ...data,
+      detected: data.detected,
+      confidence: data.confidence,
+    },
+  };
 }
 
 function buildExplanations({
+  status,
   detected,
   confidence,
   isImage,
@@ -401,8 +433,9 @@ function buildExplanations({
   resolution,
   hints,
 }: {
-  detected: boolean;
-  confidence: number;
+  status: 'ok' | 'unavailable';
+  detected?: boolean;
+  confidence?: number;
   isImage: boolean;
   videoFrameLimited: boolean;
   framesAnalyzed?: number;
@@ -414,7 +447,11 @@ function buildExplanations({
 }): string[] {
   const notes: string[] = [];
 
-  if (videoFrameLimited) {
+  if (status === 'unavailable') {
+    notes.push(
+      'Model classification unavailable — no AI/deepfake or authenticity verdict is reported.'
+    );
+  } else if (videoFrameLimited) {
     notes.push(
       `Primary verdict from ${HF_MODEL_NAME} across ${framesAnalyzed || 1} sampled video frame(s): ${
         detected ? 'Synthetic / Deepfake signals flagged' : 'Classified as Authentic'
@@ -430,30 +467,30 @@ function buildExplanations({
 
   if (hasAnyExif) {
     notes.push(
-      `Supporting evidence only (non-verdict): Embedded EXIF/container metadata tags detected${
+      `File inspection only (NOT a verdict): EXIF/container metadata tags found${
         hints.length ? ` (${hints.join(', ')})` : ''
       }.`
     );
   } else {
     notes.push(
-      'Supporting evidence only (non-verdict): No camera EXIF metadata found. Messaging apps, screenshots, and AI exports commonly strip headers.'
+      'File inspection only (NOT a verdict): No camera EXIF metadata found in file headers (commonly stripped by social apps, screenshots, or exporters).'
     );
   }
 
   if (hasXmpOrC2pa) {
     notes.push(
-      'Supporting evidence only (non-verdict): XMP or Content Credentials (C2PA) markers detected in the file header.'
+      'File inspection only (NOT a verdict): XMP or Content Credentials (C2PA) header marker found.'
     );
   }
 
   notes.push(
-    `Supporting file check: ${isImage ? 'Image' : 'Video'} geometry (${resolution}) under ${compressionNote.toLowerCase()}. Heavy compression or cropping can reduce classification reliability.`
+    `File inspection only (NOT a verdict): ${isImage ? 'Image' : 'Video'} dimensions (${resolution}), compression estimate (${compressionNote}).`
   );
 
   return notes;
 }
 
-// Real Server-Side Model Classification + Supporting Non-Verdict Metadata Inspection
+// Real Server-Side Model Classification + Genuine Non-Verdict File Inspection Fallback
 export const runForensicAnalysis = async (
   file: File
 ): Promise<ForensicResult> => {
@@ -476,9 +513,9 @@ export const runForensicAnalysis = async (
   const resolution =
     dims && dims.width > 0 && dims.height > 0
       ? `${dims.width} × ${dims.height} px`
-      : 'Unavailable';
+      : 'Unreadable in browser';
 
-  let aspectRatio = 'N/A';
+  let aspectRatio = 'Unavailable';
   if (dims && dims.width > 0 && dims.height > 0) {
     const divisor = computeGcd(dims.width, dims.height);
     const rw = Math.round(dims.width / divisor);
@@ -490,13 +527,13 @@ export const runForensicAnalysis = async (
   }
 
   let bitsPerPixel: string | undefined;
-  let compressionAssessment = 'Standard Container Encoding';
+  let compressionAssessment = 'Not measured (dimensions unavailable)';
 
   if (isImage && dims && dims.width > 0 && dims.height > 0) {
     const bpp = (file.size * 8) / (dims.width * dims.height);
     bitsPerPixel = `${bpp.toFixed(2)} bpp`;
     if (bpp < 0.75) {
-      compressionAssessment = 'Heavy Social / Web Re-compression';
+      compressionAssessment = 'Heavy Compression (< 0.75 bpp)';
     } else if (bpp < 2.2) {
       compressionAssessment = 'Standard Lossy Compression';
     } else {
@@ -507,14 +544,16 @@ export const runForensicAnalysis = async (
     bitsPerPixel = `${Math.round(kbps)} kbps`;
     compressionAssessment =
       kbps < 800
-        ? 'Aggressive Mobile Compression'
+        ? 'Low Bitrate / Heavy Compression'
         : kbps < 3500
-          ? 'Standard Web Video Bitrate'
-          : 'High-Bitrate Video Stream';
+          ? 'Standard Video Bitrate'
+          : 'High Bitrate Video Stream';
   }
 
-  let detected: boolean;
-  let confidence: number;
+  let status: 'ok' | 'unavailable' = 'ok';
+  let detected: boolean | undefined;
+  let confidence: number | undefined;
+  let unavailableMessage: string | undefined;
   let topLabel: string | undefined;
   let serverMeta: Record<string, unknown> = {};
   let videoFrameLimited = false;
@@ -522,14 +561,22 @@ export const runForensicAnalysis = async (
   let flaggedFramesCount = 0;
 
   if (isImage) {
-    const serverData = await classifyImageViaServer(file);
-    detected = serverData.detected;
-    confidence = Number(serverData.confidence) || 0;
-    topLabel = serverData.topLabel;
-    serverMeta =
-      serverData.metadata && typeof serverData.metadata === 'object'
-        ? serverData.metadata
-        : {};
+    const outcome = await classifyImageViaServer(file);
+    if (outcome.metadata) {
+      serverMeta = outcome.metadata;
+    }
+    if (outcome.kind === 'unavailable') {
+      status = 'unavailable';
+      unavailableMessage = outcome.reason || MODEL_UNAVAILABLE_MESSAGE;
+    } else {
+      detected = outcome.data.detected;
+      confidence = Number(outcome.data.confidence);
+      topLabel = outcome.data.topLabel;
+      serverMeta =
+        outcome.data.metadata && typeof outcome.data.metadata === 'object'
+          ? outcome.data.metadata
+          : {};
+    }
   } else {
     videoFrameLimited = true;
     let frames: File[] = [];
@@ -540,29 +587,45 @@ export const runForensicAnalysis = async (
     }
 
     if (frames.length === 0) {
-      throw new Error(
-        'Scan unavailable — unable to extract frames from this video file in browser. Try MP4/MOV (H.264) or upload a still image frame.'
-      );
-    }
+      status = 'unavailable';
+      unavailableMessage = MODEL_UNAVAILABLE_MESSAGE;
+    } else {
+      const frameResults: Array<
+        Required<Pick<ServerDetectionResponse, 'detected' | 'confidence'>> &
+          ServerDetectionResponse
+      > = [];
+      for (const frame of frames) {
+        const outcome = await classifyImageViaServer(frame);
+        if (outcome.kind === 'unavailable') {
+          status = 'unavailable';
+          unavailableMessage = outcome.reason || MODEL_UNAVAILABLE_MESSAGE;
+          break;
+        }
+        frameResults.push(outcome.data);
+      }
 
-    const frameResults: ServerDetectionResponse[] = [];
-    for (const frame of frames) {
-      const res = await classifyImageViaServer(frame);
-      frameResults.push(res);
-    }
+      if (status === 'ok' && frameResults.length > 0) {
+        framesAnalyzed = frameResults.length;
+        let fakeScoreSum = 0;
+        for (const fr of frameResults) {
+          if (fr.detected) flaggedFramesCount += 1;
+          const pFake = fr.detected ? fr.confidence : 100 - fr.confidence;
+          fakeScoreSum += pFake;
+        }
 
-    framesAnalyzed = frameResults.length;
-    let fakeScoreSum = 0;
-    for (const fr of frameResults) {
-      if (fr.detected) flaggedFramesCount += 1;
-      const pFake = fr.detected ? fr.confidence : 100 - fr.confidence;
-      fakeScoreSum += pFake;
+        const meanFakeProb = Math.round(fakeScoreSum / frameResults.length);
+        detected =
+          flaggedFramesCount > 0 &&
+          (meanFakeProb >= 50 ||
+            flaggedFramesCount >= Math.ceil(frameResults.length / 2));
+        confidence = detected
+          ? Math.max(meanFakeProb, 50)
+          : Math.max(100 - meanFakeProb, 50);
+        topLabel = detected
+          ? 'Deepfake (Sampled Frames)'
+          : 'Realism (Sampled Frames)';
+      }
     }
-
-    const meanFakeProb = Math.round(fakeScoreSum / frameResults.length);
-    detected = flaggedFramesCount > 0 && (meanFakeProb >= 50 || flaggedFramesCount >= Math.ceil(frameResults.length / 2));
-    confidence = detected ? Math.max(meanFakeProb, 50) : Math.max(100 - meanFakeProb, 50);
-    topLabel = detected ? 'Deepfake (Sampled Frames)' : 'Realism (Sampled Frames)';
   }
 
   const serverMetaKeys = Object.keys(serverMeta);
@@ -570,59 +633,74 @@ export const runForensicAnalysis = async (
 
   if (serverMeta.Make || serverMeta.Model) {
     metadataDetails.push(
-      `Camera (Supporting): ${[serverMeta.Make, serverMeta.Model].filter(Boolean).join(' ')}`
+      `Camera Tag (Inspection Only): ${[serverMeta.Make, serverMeta.Model]
+        .filter(Boolean)
+        .join(' ')}`
     );
   }
   if (serverMeta.Software) {
-    metadataDetails.push(`Software Tag (Supporting): ${String(serverMeta.Software)}`);
+    metadataDetails.push(
+      `Software Tag (Inspection Only): ${String(serverMeta.Software)}`
+    );
   }
   if (binaryHeaders.hasIccProfile) {
-    metadataDetails.push('ICC Color Profile embedded (Supporting)');
+    metadataDetails.push('ICC Color Profile marker present (Inspection Only)');
   }
-  if (binaryHeaders.hasXmpOrC2pa) {
-    metadataDetails.push('XMP / C2PA packet signature found (Supporting)');
+  if (binaryHeaders.hasC2paMarker) {
+    metadataDetails.push('C2PA / JUMBF header marker found (Inspection Only)');
+  } else if (binaryHeaders.hasXmpOrC2pa) {
+    metadataDetails.push('XMP packet header marker found (Inspection Only)');
   }
   if (binaryHeaders.detectedSoftwareHints.length > 0) {
     metadataDetails.push(
-      `Header Strings (Supporting): ${binaryHeaders.detectedSoftwareHints.join(', ')}`
+      `Header Software Strings (Inspection Only): ${binaryHeaders.detectedSoftwareHints.join(', ')}`
     );
   }
 
   const hasAnyExif = binaryHeaders.hasExifMarker || serverMetaKeys.length > 0;
   const metadataStatus = hasAnyExif
-    ? `Present (${serverMetaKeys.length > 0 ? `${serverMetaKeys.length} EXIF tags` : 'EXIF Header Detected'})`
-    : 'Stripped / Absent';
+    ? `Present (${serverMetaKeys.length > 0 ? `${serverMetaKeys.length} EXIF tags` : 'EXIF Header Found'})`
+    : 'Stripped / Not Present';
+  const c2paStatus = binaryHeaders.hasC2paMarker
+    ? 'Present (C2PA / JUMBF Marker)'
+    : binaryHeaders.hasXmpOrC2pa
+      ? 'XMP Header Found (No C2PA)'
+      : 'Not Present / Stripped';
 
-  const metrics: ForensicResult['metrics'] = {
-    faces: {
-      value: detected
-        ? `${topLabel || 'Deepfake'} (${confidence}%)`
-        : `${topLabel || 'Realism'} (${confidence}%)`,
-      status: detected ? 'Flagged by Model' : 'Authentic Class',
-      isError: detected,
-    },
-    pixels: {
-      value: compressionAssessment,
-      status: bitsPerPixel ? `${bitsPerPixel} (Non-Verdict)` : 'Supporting Only',
-      isError: false,
-    },
-    shadows: {
-      value: metadataStatus,
-      status: 'Supporting Only',
-      isError: false,
-    },
-    patterns: {
-      value: videoFrameLimited
-        ? `${flaggedFramesCount}/${framesAnalyzed || 1} Frame(s) Flagged`
-        : 'Full Image Inference',
-      status: videoFrameLimited
-        ? 'Limited — image-frame check only'
-        : HF_MODEL_NAME,
-      isError: videoFrameLimited ? detected : false,
-    },
-  };
+  const metrics: ForensicResult['metrics'] | undefined =
+    status === 'ok' && typeof detected === 'boolean' && typeof confidence === 'number'
+      ? {
+          faces: {
+            value: detected
+              ? `${topLabel || 'Deepfake'} (${confidence}%)`
+              : `${topLabel || 'Realism'} (${confidence}%)`,
+            status: detected ? 'Flagged by Model' : 'Authentic Class',
+            isError: detected,
+          },
+          pixels: {
+            value: compressionAssessment,
+            status: bitsPerPixel ? `${bitsPerPixel} (Non-Verdict)` : 'Inspection Only',
+            isError: false,
+          },
+          shadows: {
+            value: metadataStatus,
+            status: 'Inspection Only',
+            isError: false,
+          },
+          patterns: {
+            value: videoFrameLimited
+              ? `${flaggedFramesCount}/${framesAnalyzed || 1} Frame(s) Flagged`
+              : 'Full Image Inference',
+            status: videoFrameLimited
+              ? 'Limited — image-frame check only'
+              : HF_MODEL_NAME,
+            isError: videoFrameLimited ? detected : false,
+          },
+        }
+      : undefined;
 
   const explanations = buildExplanations({
+    status,
     detected,
     confidence,
     isImage,
@@ -636,8 +714,10 @@ export const runForensicAnalysis = async (
   });
 
   return {
+    status,
     detected,
     confidence,
+    unavailableMessage,
     modelName: HF_MODEL_NAME,
     topLabel,
     videoFrameLimited,
@@ -654,10 +734,14 @@ export const runForensicAnalysis = async (
       bitsPerPixel,
       compressionAssessment,
       metadataStatus,
+      c2paStatus,
       metadataDetails,
-      inspectionSource: videoFrameLimited
-        ? `${HF_MODEL_NAME} (Limited — image-frame check only)`
-        : `${HF_MODEL_NAME} (Server Inference)`,
+      inspectionSource:
+        status === 'unavailable'
+          ? 'File Inspection Only — Not a Verdict'
+          : videoFrameLimited
+            ? `${HF_MODEL_NAME} (Limited — image-frame check only)`
+            : `${HF_MODEL_NAME} (Server Inference)`,
       modelName: HF_MODEL_NAME,
       videoFrameLimited,
       framesAnalyzed,

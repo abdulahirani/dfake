@@ -801,37 +801,44 @@ export default function App() {
       setIsAnalyzing(false);
       setResult(analysis);
       setCurrentStep(5);
-      setScansCount((prev) => prev + 1);
 
-      // Save private local scan history
-      const entry: ScanHistoryEntry = {
-        id: `${Date.now()}`,
-        filename: selectedFile.name,
-        fileType: selectedFile.type || 'unknown',
-        detected: analysis.detected,
-        confidence: analysis.confidence,
-        scannedAt: new Date().toLocaleString(),
-      };
-      setScanHistory((prev) => {
-        const next = [entry, ...prev].slice(0, 8);
-        try {
-          localStorage.setItem(SCAN_HISTORY_KEY, JSON.stringify(next));
-        } catch {}
-        return next;
-      });
+      if (
+        analysis.status === 'ok' &&
+        typeof analysis.detected === 'boolean' &&
+        typeof analysis.confidence === 'number'
+      ) {
+        setScansCount((prev) => prev + 1);
 
-      if (Capacitor.isNativePlatform()) {
-        setTimeout(async () => {
-          await showInterstitialAd();
-          await prepareInterstitialAd();
-        }, 800);
+        // Save private local scan history only for actual model verdicts
+        const entry: ScanHistoryEntry = {
+          id: `${Date.now()}`,
+          filename: selectedFile.name,
+          fileType: selectedFile.type || 'unknown',
+          detected: analysis.detected,
+          confidence: analysis.confidence,
+          scannedAt: new Date().toLocaleString(),
+        };
+        setScanHistory((prev) => {
+          const next = [entry, ...prev].slice(0, 8);
+          try {
+            localStorage.setItem(SCAN_HISTORY_KEY, JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+
+        if (Capacitor.isNativePlatform()) {
+          setTimeout(async () => {
+            await showInterstitialAd();
+            await prepareInterstitialAd();
+          }, 800);
+        }
       }
     } catch (err) {
       console.error('Analysis failed:', err);
       const message =
         err instanceof Error && err.message
           ? err.message
-          : 'Scan unavailable — please try again';
+          : 'Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein';
       setError(message);
       setIsAnalyzing(false);
       setCurrentStep(3);
@@ -847,7 +854,7 @@ export default function App() {
   };
 
   const downloadForensicReport = () => {
-    if (!result || !selectedFile) return;
+    if (!result || result.status !== 'ok' || !selectedFile) return;
     const tech = result.technical;
     const reportLines = [
       'SCANDEEPFAKE MEDIA CLASSIFICATION REPORT',
@@ -869,6 +876,7 @@ export default function App() {
       `Aspect Ratio: ${tech?.aspectRatio || 'N/A'}`,
       `Compression (Supporting): ${tech?.compressionAssessment || 'Inspected'}${tech?.bitsPerPixel ? ` (${tech.bitsPerPixel})` : ''}`,
       `EXIF & Metadata (Supporting): ${tech?.metadataStatus || 'Checked'}`,
+      `C2PA / XMP (Supporting): ${tech?.c2paStatus || 'Checked'}`,
       '',
       `MODEL VERDICT: ${result.detected ? 'AI GENERATED / DEEPFAKE' : 'AUTHENTIC MEDIA'}`,
       `MODEL CONFIDENCE: ${result.confidence}%`,
@@ -896,7 +904,7 @@ export default function App() {
   };
 
   const copyVerdictSummary = async () => {
-    if (!result || !selectedFile) return;
+    if (!result || result.status !== 'ok' || !selectedFile) return;
     const text = `ScanDeepFake Verdict for "${selectedFile.name}": ${
       result.detected ? 'AI Generated' : 'Authentic Media'
     } (${result.confidence}% confidence)`;
@@ -1687,256 +1695,437 @@ export default function App() {
                       </motion.div>
                     )}
 
-                    {currentStep === 5 && (
+                    {currentStep === 5 && result && (
                       <motion.div
                         key="step5"
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
                         className="space-y-8"
                       >
-                        <div
-                          className={`border-2 rounded-[36px] p-8 md:p-12 ${
-                            result?.detected
-                              ? 'bg-[#FF3E3E]/5 border-[#FF3E3E]/30'
-                              : 'bg-[#00FF94]/5 border-[#00FF94]/30'
-                          }`}
-                        >
-                          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                            <div>
-                              <span className="text-xs font-mono uppercase opacity-75 block mb-2">
-                                Scan Verdict
-                              </span>
-                              <h2
-                                className={`text-4xl md:text-6xl font-black uppercase italic leading-none ${
-                                  result?.detected
-                                    ? 'text-[#FF3E3E]'
-                                    : 'text-[#00FF94]'
-                                }`}
-                              >
-                                {result?.detected
-                                  ? 'AI Generated'
-                                  : 'Authentic Media'}
-                              </h2>
-                              {result?.videoFrameLimited && (
-                                <p className="mt-2 text-xs font-mono uppercase tracking-wider text-amber-300">
-                                  Limited — image-frame check only (
-                                  {result.framesAnalyzed || 1} sampled frame
-                                  {(result.framesAnalyzed || 1) > 1 ? 's' : ''};
-                                  no audio or temporal motion analysis)
-                                </p>
-                              )}
-                              <div className="mt-5 flex gap-8">
-                                <div>
-                                  <div className="text-xs font-mono uppercase opacity-60">
-                                    Confidence
-                                  </div>
-                                  <div className="text-2xl font-black">
-                                    {result?.confidence}%
-                                  </div>
+                        {result.status === 'unavailable' ? (
+                          <>
+                            <div className="border-2 rounded-[36px] p-8 md:p-12 bg-amber-500/5 border-amber-400/30">
+                              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+                                <div className="space-y-3 max-w-2xl">
+                                  <span className="text-xs font-mono uppercase tracking-widest text-amber-300 block">
+                                    File Inspection Fallback • Koi Verdict Nahi
+                                  </span>
+                                  <h2 className="text-2xl md:text-4xl font-black uppercase italic leading-tight text-amber-300">
+                                    Model Temporarily Unavailable
+                                  </h2>
+                                  <p className="text-sm md:text-base font-semibold leading-relaxed">
+                                    {result.unavailableMessage ||
+                                      'Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein'}
+                                  </p>
+                                  <p className="text-xs opacity-75 leading-relaxed">
+                                    Niche sirf asli technical file inspection details dikhayi gayi hain jo aap ki uploaded file se measure ki gayi hain. Ye AI-generated ya authentic honay ka verdict nahi hai.
+                                  </p>
                                 </div>
+                                <div className="flex flex-col gap-3 w-full md:w-auto shrink-0">
+                                  <button
+                                    onClick={startAnalysis}
+                                    className="px-6 py-3.5 bg-[#00F3FF] text-black rounded-2xl font-black uppercase text-xs flex items-center justify-center gap-2 hover:opacity-90"
+                                  >
+                                    Retry Scan
+                                  </button>
+                                  <button
+                                    onClick={resetFlow}
+                                    className="px-6 py-3 bg-white/5 border border-white/10 rounded-2xl hover:bg-white hover:text-black transition-all font-black uppercase text-xs"
+                                  >
+                                    New Scan
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="bg-white/5 border border-white/10 rounded-[32px] p-8 space-y-5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
+                                  Asli File Inspection Details
+                                </h3>
+                                <span className="text-[11px] font-mono uppercase text-amber-300">
+                                  File Inspection Only — Verdict Nahi
+                                </span>
+                              </div>
+                              {selectedFile && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                  <MetadataItem
+                                    label="File Name (Inspection)"
+                                    value={selectedFile.name}
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="Format (Not Verdict)"
+                                    value={
+                                      result.technical.format ||
+                                      selectedFile.type.toUpperCase() ||
+                                      'UNKNOWN'
+                                    }
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="File Size (Not Verdict)"
+                                    value={result.technical.fileSizeFormatted}
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="Dimensions (Not Verdict)"
+                                    value={result.technical.resolution}
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="EXIF Status (Not Verdict)"
+                                    value={result.technical.metadataStatus}
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="C2PA / XMP (Not Verdict)"
+                                    value={result.technical.c2paStatus}
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="Compression (Not Verdict)"
+                                    value={
+                                      result.technical.bitsPerPixel
+                                        ? `${result.technical.compressionAssessment} (${result.technical.bitsPerPixel})`
+                                        : result.technical.compressionAssessment
+                                    }
+                                    theme={theme}
+                                  />
+                                  <MetadataItem
+                                    label="Scope Notice"
+                                    value="File Inspection Only — Verdict Nahi"
+                                    theme={theme}
+                                  />
+                                </div>
+                              )}
+                              {result.technical.metadataDetails.length > 0 && (
+                                <ul className="space-y-1.5 text-xs opacity-80 list-disc pl-5 pt-2 border-t border-white/10">
+                                  {result.technical.metadataDetails.map(
+                                    (detail, idx) => (
+                                      <li key={`meta-fb-${idx}`}>{detail}</li>
+                                    )
+                                  )}
+                                </ul>
+                              )}
+                              <p className="text-xs opacity-70 pt-2 border-t border-white/10">
+                                Ye tamam maloomat sirf uploaded file ke headers aur dimensions se parhi gayi hain (ye file inspection hai, deepfake/real verdict nahi).
+                              </p>
+                            </div>
+
+                            {posts.length > 0 && (
+                              <div className="bg-white/5 border border-white/10 rounded-[32px] p-8 space-y-5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
+                                    Relevant Education Hub Guides (Khud Check Karne Ke Tariqay)
+                                  </h3>
+                                  <button
+                                    onClick={() => navigateTo('blog')}
+                                    className="text-xs font-black uppercase tracking-wider text-[#00F3FF] hover:underline"
+                                  >
+                                    View All Guides →
+                                  </button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                  {(
+                                    analysisType === 'video'
+                                      ? [
+                                          'how-to-spot-deepfake-video-7-visual-clues',
+                                          'caught-a-scammer-video-call',
+                                          'forensic-metadata-guide',
+                                        ]
+                                      : [
+                                          'what-is-ai-face-swapping-forensic-detection',
+                                          'neural-artifacts-deep-dive',
+                                          'forensic-metadata-guide',
+                                        ]
+                                  )
+                                    .map(
+                                      (slug) =>
+                                        posts.find((p) => p.id === slug) || null
+                                    )
+                                    .filter((p): p is Post => Boolean(p))
+                                    .slice(0, 3)
+                                    .map((guide) => (
+                                      <a
+                                        key={guide.id}
+                                        href={getPagePath('blog', guide.id)}
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          navigateTo('blog', guide.id);
+                                        }}
+                                        className={`p-5 rounded-2xl border text-left space-y-2 transition-all hover:border-[#00F3FF]/50 ${
+                                          theme === 'dark'
+                                            ? 'bg-black/25 border-white/10'
+                                            : 'bg-[#F8FAFC] border-black/10'
+                                        }`}
+                                      >
+                                        <div className="text-[10px] font-mono uppercase text-[#00F3FF] font-black">
+                                          {guide.category || 'Forensic Guide'}
+                                        </div>
+                                        <div className="text-sm font-black leading-snug">
+                                          {guide.title}
+                                        </div>
+                                        <p className="text-xs opacity-70 line-clamp-2">
+                                          {guide.desc}
+                                        </p>
+                                      </a>
+                                    ))}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <div
+                              className={`border-2 rounded-[36px] p-8 md:p-12 ${
+                                result.detected
+                                  ? 'bg-[#FF3E3E]/5 border-[#FF3E3E]/30'
+                                  : 'bg-[#00FF94]/5 border-[#00FF94]/30'
+                              }`}
+                            >
+                              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
                                 <div>
-                                  <div className="text-xs font-mono uppercase opacity-60">
-                                    Risk Level
-                                  </div>
-                                  <div
-                                    className={`text-2xl font-black ${
-                                      result?.detected
+                                  <span className="text-xs font-mono uppercase opacity-75 block mb-2">
+                                    Scan Verdict
+                                  </span>
+                                  <h2
+                                    className={`text-4xl md:text-6xl font-black uppercase italic leading-none ${
+                                      result.detected
                                         ? 'text-[#FF3E3E]'
                                         : 'text-[#00FF94]'
                                     }`}
                                   >
-                                    {result?.detected ? 'CRITICAL' : 'MINIMAL'}
+                                    {result.detected
+                                      ? 'AI Generated'
+                                      : 'Authentic Media'}
+                                  </h2>
+                                  {result.videoFrameLimited && (
+                                    <p className="mt-2 text-xs font-mono uppercase tracking-wider text-amber-300">
+                                      Limited — image-frame check only (
+                                      {result.framesAnalyzed || 1} sampled frame
+                                      {(result.framesAnalyzed || 1) > 1 ? 's' : ''};
+                                      no audio or temporal motion analysis)
+                                    </p>
+                                  )}
+                                  <div className="mt-5 flex gap-8">
+                                    <div>
+                                      <div className="text-xs font-mono uppercase opacity-60">
+                                        Confidence
+                                      </div>
+                                      <div className="text-2xl font-black">
+                                        {result.confidence}%
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-xs font-mono uppercase opacity-60">
+                                        Risk Level
+                                      </div>
+                                      <div
+                                        className={`text-2xl font-black ${
+                                          result.detected
+                                            ? 'text-[#FF3E3E]'
+                                            : 'text-[#00FF94]'
+                                        }`}
+                                      >
+                                        {result.detected ? 'CRITICAL' : 'MINIMAL'}
+                                      </div>
+                                    </div>
                                   </div>
+                                </div>
+                                <div className="flex flex-col gap-3 w-full md:w-auto">
+                                  <button
+                                    onClick={downloadForensicReport}
+                                    className="px-6 py-3.5 bg-[#00F3FF] text-black rounded-2xl font-black uppercase text-xs flex items-center justify-center gap-2 hover:opacity-90"
+                                  >
+                                    <Download size={14} />
+                                    Download Report
+                                  </button>
+                                  <button
+                                    onClick={copyVerdictSummary}
+                                    className="px-6 py-3 bg-white/10 border border-white/15 rounded-2xl font-black uppercase text-xs flex items-center justify-center gap-2 hover:bg-white/20"
+                                  >
+                                    <Copy size={14} />
+                                    Copy Summary
+                                  </button>
+                                  <button
+                                    onClick={resetFlow}
+                                    className="px-6 py-3 bg-white/5 border border-white/10 rounded-2xl hover:bg-white hover:text-black transition-all font-black uppercase text-xs"
+                                  >
+                                    New Scan
+                                  </button>
                                 </div>
                               </div>
                             </div>
-                            <div className="flex flex-col gap-3 w-full md:w-auto">
-                              <button
-                                onClick={downloadForensicReport}
-                                className="px-6 py-3.5 bg-[#00F3FF] text-black rounded-2xl font-black uppercase text-xs flex items-center justify-center gap-2 hover:opacity-90"
-                              >
-                                <Download size={14} />
-                                Download Report
-                              </button>
-                              <button
-                                onClick={copyVerdictSummary}
-                                className="px-6 py-3 bg-white/10 border border-white/15 rounded-2xl font-black uppercase text-xs flex items-center justify-center gap-2 hover:bg-white/20"
-                              >
-                                <Copy size={14} />
-                                Copy Summary
-                              </button>
-                              <button
-                                onClick={resetFlow}
-                                className="px-6 py-3 bg-white/5 border border-white/10 rounded-2xl hover:bg-white hover:text-black transition-all font-black uppercase text-xs"
-                              >
-                                New Scan
-                              </button>
-                            </div>
-                          </div>
-                        </div>
 
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                          <div className="lg:col-span-7 bg-white/5 border border-white/10 rounded-[32px] p-8">
-                            <h3 className="text-xs font-mono uppercase mb-8 tracking-[0.3em] text-[#00F3FF] font-black">
-                              Forensic Breakdown
-                            </h3>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                              <MetricItem
-                                label="Model Classification"
-                                value={
-                                  result?.metrics?.faces?.value || 'Unchecked'
-                                }
-                                status={
-                                  result?.metrics?.faces?.status || 'N/A'
-                                }
-                                isError={result?.metrics?.faces?.isError}
-                                isSuccess={!result?.metrics?.faces?.isError}
-                                theme={theme}
-                              />
-                              <MetricItem
-                                label="Compression (Supporting)"
-                                value={
-                                  result?.metrics?.pixels?.value || 'Unchecked'
-                                }
-                                status={
-                                  result?.metrics?.pixels?.status || 'N/A'
-                                }
-                                isError={result?.metrics?.pixels?.isError}
-                                isSuccess={!result?.metrics?.pixels?.isError}
-                                theme={theme}
-                              />
-                              <MetricItem
-                                label="EXIF Check (Supporting)"
-                                value={
-                                  result?.metrics?.shadows?.value || 'Unchecked'
-                                }
-                                status={
-                                  result?.metrics?.shadows?.status || 'N/A'
-                                }
-                                isError={result?.metrics?.shadows?.isError}
-                                isSuccess={!result?.metrics?.shadows?.isError}
-                                theme={theme}
-                              />
-                              <MetricItem
-                                label="Scope & Coverage"
-                                value={
-                                  result?.metrics?.patterns?.value ||
-                                  'Unchecked'
-                                }
-                                status={
-                                  result?.metrics?.patterns?.status || 'N/A'
-                                }
-                                isError={result?.metrics?.patterns?.isError}
-                                isSuccess={!result?.metrics?.patterns?.isError}
-                                theme={theme}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="lg:col-span-5 bg-white/5 border border-white/10 rounded-[32px] p-8 space-y-5">
-                            <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
-                              Technical Properties & Metadata
-                            </h3>
-                            {selectedFile && (
-                              <div className="space-y-3">
-                                <MetadataItem
-                                  label="File Name"
-                                  value={selectedFile.name}
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="Format"
-                                  value={
-                                    result?.technical?.format ||
-                                    selectedFile.type.toUpperCase() ||
-                                    'UNKNOWN'
-                                  }
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="File Size"
-                                  value={
-                                    result?.technical?.fileSizeFormatted ||
-                                    `${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
-                                  }
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="Resolution"
-                                  value={
-                                    result?.technical?.resolution ||
-                                    (dimensions
-                                      ? `${dimensions.width} × ${dimensions.height} px`
-                                      : 'Calculating...')
-                                  }
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="Aspect Ratio"
-                                  value={result?.technical?.aspectRatio || 'N/A'}
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="Compression"
-                                  value={
-                                    result?.technical?.bitsPerPixel
-                                      ? `${result.technical.compressionAssessment} (${result.technical.bitsPerPixel})`
-                                      : result?.technical?.compressionAssessment ||
-                                        'Inspected'
-                                  }
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="EXIF Check"
-                                  value={
-                                    result?.technical?.metadataStatus ||
-                                    'Checked'
-                                  }
-                                  theme={theme}
-                                />
-                                <MetadataItem
-                                  label="Inspection"
-                                  value={
-                                    result?.technical?.inspectionSource ||
-                                    'Client-Side Browser Check'
-                                  }
-                                  theme={theme}
-                                />
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                              <div className="lg:col-span-7 bg-white/5 border border-white/10 rounded-[32px] p-8">
+                                <h3 className="text-xs font-mono uppercase mb-8 tracking-[0.3em] text-[#00F3FF] font-black">
+                                  Model Output & Supporting Signals
+                                </h3>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                                  <MetricItem
+                                    label="Model Classification"
+                                    value={
+                                      result.metrics?.faces?.value || 'Unchecked'
+                                    }
+                                    status={
+                                      result.metrics?.faces?.status || 'N/A'
+                                    }
+                                    isError={result.metrics?.faces?.isError}
+                                    isSuccess={!result.metrics?.faces?.isError}
+                                    theme={theme}
+                                  />
+                                  <MetricItem
+                                    label="Compression (Supporting)"
+                                    value={
+                                      result.metrics?.pixels?.value || 'Unchecked'
+                                    }
+                                    status={
+                                      result.metrics?.pixels?.status || 'N/A'
+                                    }
+                                    isError={result.metrics?.pixels?.isError}
+                                    isSuccess={!result.metrics?.pixels?.isError}
+                                    theme={theme}
+                                  />
+                                  <MetricItem
+                                    label="EXIF Check (Supporting)"
+                                    value={
+                                      result.metrics?.shadows?.value || 'Unchecked'
+                                    }
+                                    status={
+                                      result.metrics?.shadows?.status || 'N/A'
+                                    }
+                                    isError={result.metrics?.shadows?.isError}
+                                    isSuccess={!result.metrics?.shadows?.isError}
+                                    theme={theme}
+                                  />
+                                  <MetricItem
+                                    label="Scope & Coverage"
+                                    value={
+                                      result.metrics?.patterns?.value ||
+                                      'Unchecked'
+                                    }
+                                    status={
+                                      result.metrics?.patterns?.status || 'N/A'
+                                    }
+                                    isError={result.metrics?.patterns?.isError}
+                                    isSuccess={!result.metrics?.patterns?.isError}
+                                    theme={theme}
+                                  />
+                                </div>
                               </div>
-                            )}
-                          </div>
-                        </div>
 
-                        {/* Risk Score Explanation & Technical Context */}
-                        {result?.technical?.explanations?.length ? (
-                          <div
-                            className={`border rounded-[32px] p-8 space-y-4 ${
-                              theme === 'dark'
-                                ? 'bg-white/[0.03] border-white/10'
-                                : 'bg-[#F8FAFC] border-black/10'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
-                                Model Score & Supporting Metadata Notes
-                              </h3>
-                              <span className="text-[11px] font-mono opacity-60">
-                                EXIF & Compression are Non-Verdict Supporting Context
-                              </span>
+                              <div className="lg:col-span-5 bg-white/5 border border-white/10 rounded-[32px] p-8 space-y-5">
+                                <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
+                                  File Inspection Details (Not Verdict)
+                                </h3>
+                                {selectedFile && (
+                                  <div className="space-y-3">
+                                    <MetadataItem
+                                      label="File Name"
+                                      value={selectedFile.name}
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="Format"
+                                      value={
+                                        result.technical.format ||
+                                        selectedFile.type.toUpperCase() ||
+                                        'UNKNOWN'
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="File Size"
+                                      value={
+                                        result.technical.fileSizeFormatted ||
+                                        `${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="Resolution"
+                                      value={
+                                        result.technical.resolution ||
+                                        (dimensions
+                                          ? `${dimensions.width} × ${dimensions.height} px`
+                                          : 'Unreadable')
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="Aspect Ratio"
+                                      value={result.technical.aspectRatio || 'N/A'}
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="Compression"
+                                      value={
+                                        result.technical.bitsPerPixel
+                                          ? `${result.technical.compressionAssessment} (${result.technical.bitsPerPixel})`
+                                          : result.technical.compressionAssessment ||
+                                            'Inspected'
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="EXIF Check"
+                                      value={
+                                        result.technical.metadataStatus ||
+                                        'Checked'
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="C2PA / XMP"
+                                      value={
+                                        result.technical.c2paStatus ||
+                                        'Checked'
+                                      }
+                                      theme={theme}
+                                    />
+                                    <MetadataItem
+                                      label="Inspection"
+                                      value={result.technical.inspectionSource}
+                                      theme={theme}
+                                    />
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                            <ul className="space-y-2.5 text-sm leading-relaxed opacity-85 list-disc pl-5">
-                              {result.technical.explanations.map((note, idx) => (
-                                <li key={idx}>{note}</li>
-                              ))}
-                              {result.technical.metadataDetails.map((detail, idx) => (
-                                <li key={`meta-${idx}`}>{detail}</li>
-                              ))}
-                            </ul>
-                            <p className="text-xs opacity-60 pt-2 border-t border-white/10">
-                              Disclaimer: Model probabilities from prithivMLmods/deepfake-detector-model-v1 are informational indicators and cannot be used as legal or court evidence.
-                            </p>
-                          </div>
-                        ) : null}
+
+                            {result.technical.explanations.length ? (
+                              <div
+                                className={`border rounded-[32px] p-8 space-y-4 ${
+                                  theme === 'dark'
+                                    ? 'bg-white/[0.03] border-white/10'
+                                    : 'bg-[#F8FAFC] border-black/10'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
+                                    Model Score & Supporting Metadata Notes
+                                  </h3>
+                                  <span className="text-[11px] font-mono opacity-60">
+                                    EXIF & Compression are Non-Verdict Supporting Context
+                                  </span>
+                                </div>
+                                <ul className="space-y-2.5 text-sm leading-relaxed opacity-85 list-disc pl-5">
+                                  {result.technical.explanations.map((note, idx) => (
+                                    <li key={idx}>{note}</li>
+                                  ))}
+                                  {result.technical.metadataDetails.map((detail, idx) => (
+                                    <li key={`meta-${idx}`}>{detail}</li>
+                                  ))}
+                                </ul>
+                                <p className="text-xs opacity-60 pt-2 border-t border-white/10">
+                                  Disclaimer: Model probabilities from prithivMLmods/deepfake-detector-model-v1 are informational indicators and cannot be used as legal or court evidence.
+                                </p>
+                              </div>
+                            ) : null}
+                          </>
+                        )}
                       </motion.div>
                     )}
                   </AnimatePresence>

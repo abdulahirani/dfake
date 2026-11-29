@@ -414,7 +414,11 @@ app.post("/api/detect", (req, res) => {
     if (!hfToken) {
       console.error("Detection unavailable: HF_TOKEN environment variable is missing.");
       return res.status(503).json({
-        error: "Scan unavailable — please try again",
+        unavailable: true,
+        error:
+          "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
+        filename: req.file.originalname,
+        metadata,
       });
     }
 
@@ -439,7 +443,11 @@ app.post("/api/detect", (req, res) => {
           `Hugging Face Inference API error (${hfResponse.status}): ${errBody.slice(0, 300)}`
         );
         return res.status(503).json({
-          error: "Scan unavailable — please try again",
+          unavailable: true,
+          error:
+            "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
+          filename: req.file.originalname,
+          metadata,
         });
       }
 
@@ -449,7 +457,11 @@ app.post("/api/detect", (req, res) => {
       if (!verdict) {
         console.error("Unexpected Hugging Face response shape:", hfJson);
         return res.status(503).json({
-          error: "Scan unavailable — please try again",
+          unavailable: true,
+          error:
+            "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
+          filename: req.file.originalname,
+          metadata,
         });
       }
 
@@ -465,7 +477,11 @@ app.post("/api/detect", (req, res) => {
     } catch (error) {
       console.error("Hugging Face inference request failed:", error);
       return res.status(503).json({
-        error: "Scan unavailable — please try again",
+        unavailable: true,
+        error:
+          "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
+        filename: req.file.originalname,
+        metadata,
       });
     } finally {
       clearTimeout(timeout);
