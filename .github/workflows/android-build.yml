@@ -83,7 +83,7 @@ jobs:
         fi
 
         # 2. Add Runtime Permissions if not present
-        for perm in "INTERNET" "ACCESS_NETWORK_STATE" "CAMERA" "READ_EXTERNAL_STORAGE" "WRITE_EXTERNAL_STORAGE" "READ_MEDIA_IMAGES" "READ_MEDIA_VIDEO"; do
+        for perm in "INTERNET" "ACCESS_NETWORK_STATE" "READ_EXTERNAL_STORAGE" "WRITE_EXTERNAL_STORAGE" "READ_MEDIA_IMAGES" "READ_MEDIA_VIDEO"; do
           if ! grep -q "android.permission.$perm" "$MANIFEST_PATH"; then
             sed -i "/<manifest/a \    <uses-permission android:name=\"android.permission.$perm\" \/>" "$MANIFEST_PATH"
           fi

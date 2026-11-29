@@ -27,9 +27,9 @@ export const SITE_PAGES: SitePageMeta[] = [
   {
     id: 'home',
     label: 'Home & Scanner',
-    title: 'ScanDeepFake | Heuristic Media Inspection & Education Hub',
+    title: 'ScanDeepFake | Deepfake Image Classifier & Education Hub',
     description:
-      'Client-side & heuristic media inspection tool for images and videos, paired with digital forensics guides and anti-deepfake education.',
+      'Classify JPG, PNG, and WEBP images via prithivMLmods/deepfake-detector-model-v1, check sampled video frames, and explore digital forensics guides.',
     group: 'core',
   },
   {
@@ -53,7 +53,7 @@ export const SITE_PAGES: SitePageMeta[] = [
     label: 'Documentation',
     title: 'Technical Documentation & Methodology | ScanDeepFake',
     description:
-      'Explore how ScanDeepFake performs structural metadata inspection, compression density checks, and zero-retention heuristic verification.',
+      'Learn how ScanDeepFake runs prithivMLmods/deepfake-detector-model-v1, sampled video frame checks, and supporting EXIF metadata checks.',
     group: 'core',
   },
   {

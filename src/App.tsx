@@ -57,8 +57,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Network } from '@capacitor/network';
 import { StatusBar } from '@capacitor/status-bar';
-import type { ForensicResult } from './lib/detector';
-import { Camera } from '@capacitor/camera';
+import { validateMediaFile, type ForensicResult } from './lib/detector';
 import {
   initializeAdMob,
   showAppOpenAd,
@@ -409,15 +408,25 @@ export default function App() {
           const remote = docSnap.data() as AppConfig;
           const fallback = starterConfigData as AppConfig;
           const needsCatalogMerge =
-            remote?.settings?.faqCatalogVersion !== '2026-11-adsense';
+            remote?.settings?.faqCatalogVersion !== '2026-11-model-v2';
 
           let mergedFaqs = Array.isArray(remote?.faqs) ? [...remote.faqs] : [];
           if (mergedFaqs.length === 0) {
             mergedFaqs = [...fallback.faqs];
           } else if (needsCatalogMerge) {
-            // Upgrade outdated FAQ #2 99.8% wording if still unmodified from earlier template
+            // Upgrade outdated template FAQs referencing 99.8%, 50 MB, WebM, or unimplemented spectral claims
+            const outdatedTokens = [
+              '99.8% precision score',
+              'diffusion hum',
+              'Pixel, Frequency, Temporal',
+              'frequency artifacts',
+              'frequency domain',
+              '50 MB',
+              'WebM',
+              'trained against modern diffusion models',
+            ];
             mergedFaqs = mergedFaqs.map((f) =>
-              f.a.includes('99.8% precision score')
+              outdatedTokens.some((tok) => f.a.includes(tok))
                 ? fallback.faqs.find((bf) => bf.q === f.q) || f
                 : f
             );
@@ -548,21 +557,7 @@ export default function App() {
     setIsAdminOpen(true);
   };
 
-  // Request Runtime Permissions on upload click only (Capacitor)
-  const requestAppPermissions = async () => {
-    if (!Capacitor.isNativePlatform()) return;
-    try {
-      const cameraStatus = await Camera.checkPermissions();
-      if (
-        cameraStatus.camera !== 'granted' ||
-        cameraStatus.photos !== 'granted'
-      ) {
-        await Camera.requestPermissions();
-      }
-    } catch (e) {
-      console.error('Permission request failed', e);
-    }
-  };
+  // File-upload-only mode: no camera, microphone, or geolocation permissions requested.
 
   useEffect(() => {
     const verifyIntegrity = async () => {
@@ -702,60 +697,74 @@ export default function App() {
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (analysisType === 'image' && !file.type.startsWith('image/')) {
-        setError('Please upload an image file.');
-        return;
-      }
-      if (analysisType === 'video' && !file.type.startsWith('video/')) {
-        setError('Please upload a video file.');
-        return;
-      }
+    if (!file) return;
 
-      setSelectedFile(file);
-      setError(null);
+    const validation = validateMediaFile(file, analysisType);
+    if (!validation.valid) {
+      setSelectedFile(null);
+      setPreviewUrl(null);
+      setDimensions(null);
+      setIsUploading(false);
       setUploadProgress(0);
-      setIsUploading(true);
-
-      const url = URL.createObjectURL(file);
-      setPreviewUrl(url);
-
-      if (file.type.startsWith('image/')) {
-        const img = new Image();
-        img.onload = () =>
-          setDimensions({ width: img.naturalWidth, height: img.naturalHeight });
-        img.src = url;
-      } else if (file.type.startsWith('video/')) {
-        const video = document.createElement('video');
-        video.onloadedmetadata = () =>
-          setDimensions({
-            width: video.videoWidth,
-            height: video.videoHeight,
-          });
-        video.src = url;
-      }
-
-      let p = 0;
-      const interval = setInterval(() => {
-        p += Math.random() * 30;
-        if (p >= 100) {
-          setUploadProgress(100);
-          setIsUploading(false);
-          clearInterval(interval);
-        } else {
-          setUploadProgress(Math.floor(p));
-        }
-      }, 200);
+      setError(
+        validation.error ||
+          'Unsupported file. Only JPG, PNG, WEBP images and MP4, MOV, AVI videos (max 10MB) are accepted.'
+      );
+      e.target.value = '';
+      return;
     }
+
+    setSelectedFile(file);
+    setError(null);
+    setUploadProgress(0);
+    setIsUploading(true);
+
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+
+    if (validation.kind === 'image') {
+      const img = new Image();
+      img.onload = () =>
+        setDimensions({ width: img.naturalWidth, height: img.naturalHeight });
+      img.src = url;
+    } else {
+      const video = document.createElement('video');
+      video.onloadedmetadata = () =>
+        setDimensions({
+          width: video.videoWidth,
+          height: video.videoHeight,
+        });
+      video.src = url;
+    }
+
+    let p = 0;
+    const interval = setInterval(() => {
+      p += 35;
+      if (p >= 100) {
+        setUploadProgress(100);
+        setIsUploading(false);
+        clearInterval(interval);
+      } else {
+        setUploadProgress(Math.floor(p));
+      }
+    }, 120);
   };
 
-  const triggerFileSelect = async () => {
-    await requestAppPermissions();
+  const triggerFileSelect = () => {
     fileInputRef.current?.click();
   };
 
   const startAnalysis = async () => {
     if (!selectedFile) return;
+
+    const validation = validateMediaFile(selectedFile, analysisType);
+    if (!validation.valid) {
+      setError(
+        validation.error ||
+          'Unsupported file. Only JPG, PNG, WEBP images and MP4, MOV, AVI videos (max 10MB) are accepted.'
+      );
+      return;
+    }
 
     if (Capacitor.isNativePlatform()) {
       if (scansCount > 0) {
@@ -770,32 +779,24 @@ export default function App() {
     setIsAnalyzing(true);
     setResult(null);
     setError(null);
-    setProgress(0);
-
-    const progressPhases = [
-      { text: 'Initializing Core Neural Engine...', duration: 700 },
-      { text: 'Scanning Pixel Frequency Artifacts...', duration: 1000 },
-      { text: 'Analyzing Lighting & Shadow Consistency...', duration: 1200 },
-      { text: 'Checking Biological Pattern Deviations...', duration: 800 },
-      { text: 'Generating Forensic Report...', duration: 800 },
-    ];
-
-    let currentProgress = 0;
-    for (let i = 0; i < progressPhases.length; i++) {
-      setProgressText(progressPhases[i].text);
-      const stepIncrement = 20;
-      for (let j = 0; j < stepIncrement; j++) {
-        await new Promise((r) =>
-          setTimeout(r, progressPhases[i].duration / stepIncrement)
-        );
-        currentProgress += 1;
-        setProgress(currentProgress);
-      }
-    }
+    setProgress(15);
+    setProgressText(
+      validation.kind === 'video'
+        ? 'Extracting sampled video frames in browser...'
+        : 'Reading supporting EXIF metadata & preparing upload...'
+    );
 
     try {
       const { runForensicAnalysis } = await import('./lib/detector');
+      setProgress(45);
+      setProgressText(
+        validation.kind === 'video'
+          ? 'Classifying sampled frames with prithivMLmods/deepfake-detector-model-v1...'
+          : 'Classifying image with prithivMLmods/deepfake-detector-model-v1...'
+      );
       const analysis = await runForensicAnalysis(selectedFile);
+      setProgress(100);
+      setProgressText('Scan Complete.');
 
       setIsAnalyzing(false);
       setResult(analysis);
@@ -827,7 +828,11 @@ export default function App() {
       }
     } catch (err) {
       console.error('Analysis failed:', err);
-      setError('Analysis failed. Ephemeral forensic engine timeout.');
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Scan unavailable — please try again';
+      setError(message);
       setIsAnalyzing(false);
       setCurrentStep(3);
     }
@@ -845,9 +850,15 @@ export default function App() {
     if (!result || !selectedFile) return;
     const tech = result.technical;
     const reportLines = [
-      'SCANDEEPFAKE TECHNICAL MEDIA INSPECTION REPORT',
+      'SCANDEEPFAKE MEDIA CLASSIFICATION REPORT',
       '==============================================',
       `Timestamp: ${new Date().toISOString()}`,
+      `Model: ${result.modelName}`,
+      `Scope: ${
+        result.videoFrameLimited
+          ? `Limited — image-frame check only (${result.framesAnalyzed || 1} sampled frames, no audio analysis)`
+          : 'Single Image Inference'
+      }`,
       `File Name: ${selectedFile.name}`,
       `File Size: ${tech?.fileSizeFormatted || `${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`}`,
       `Format: ${tech?.format || selectedFile.type || 'Unknown'}`,
@@ -856,23 +867,23 @@ export default function App() {
         (dimensions ? `${dimensions.width}x${dimensions.height}` : 'N/A')
       }`,
       `Aspect Ratio: ${tech?.aspectRatio || 'N/A'}`,
-      `Compression: ${tech?.compressionAssessment || 'Inspected'}${tech?.bitsPerPixel ? ` (${tech.bitsPerPixel})` : ''}`,
-      `EXIF & Metadata: ${tech?.metadataStatus || 'Checked'}`,
+      `Compression (Supporting): ${tech?.compressionAssessment || 'Inspected'}${tech?.bitsPerPixel ? ` (${tech.bitsPerPixel})` : ''}`,
+      `EXIF & Metadata (Supporting): ${tech?.metadataStatus || 'Checked'}`,
       '',
-      `INDICATION: ${result.detected ? 'ELEVATED SYNTHETIC RISK' : 'CONSISTENT WITH NATURAL MEDIA'}`,
-      `HEURISTIC SCORE: ${result.confidence}%`,
-      `RISK LEVEL: ${result.detected ? 'ELEVATED' : 'LOW'}`,
+      `MODEL VERDICT: ${result.detected ? 'AI GENERATED / DEEPFAKE' : 'AUTHENTIC MEDIA'}`,
+      `MODEL CONFIDENCE: ${result.confidence}%`,
+      `RISK LEVEL: ${result.detected ? 'CRITICAL' : 'MINIMAL'}`,
       '',
-      'SIGNAL BREAKDOWN:',
-      `- Boundary & Facial Contours: ${result.metrics?.faces?.value} (${result.metrics?.faces?.status})`,
-      `- Compression & Pixel Noise: ${result.metrics?.pixels?.value} (${result.metrics?.pixels?.status})`,
-      `- Luminance Consistency: ${result.metrics?.shadows?.value} (${result.metrics?.shadows?.status})`,
-      `- Structural & Header Pattern: ${result.metrics?.patterns?.value} (${result.metrics?.patterns?.status})`,
+      'DETAILS (PRIMARY MODEL + SUPPORTING EVIDENCE):',
+      `- Model Classification: ${result.metrics?.faces?.value} (${result.metrics?.faces?.status})`,
+      `- Compression (Supporting): ${result.metrics?.pixels?.value} (${result.metrics?.pixels?.status})`,
+      `- EXIF Check (Supporting): ${result.metrics?.shadows?.value} (${result.metrics?.shadows?.status})`,
+      `- Scope & Coverage: ${result.metrics?.patterns?.value} (${result.metrics?.patterns?.status})`,
       ...(tech?.explanations?.length
-        ? ['', 'RISK SCORE EXPLANATION:', ...tech.explanations.map((e) => `- ${e}`)]
+        ? ['', 'ANALYSIS NOTES:', ...tech.explanations.map((e) => `- ${e}`)]
         : []),
       '',
-      'Educational & Informational Disclaimer: Automated probability scores are heuristic estimates and cannot be used as definitive legal or court evidence.',
+      'Educational & Informational Disclaimer: Automated classification scores are probabilistic indicators and cannot be used as definitive legal or court evidence.',
     ];
     const blob = new Blob([reportLines.join('\n')], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
@@ -1101,7 +1112,11 @@ export default function App() {
         type="file"
         ref={fileInputRef}
         className="hidden"
-        accept="image/*,video/*"
+        accept={
+          analysisType === 'video'
+            ? '.mp4,.mov,.avi,video/mp4,video/quicktime,video/x-msvideo'
+            : '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp'
+        }
         onChange={handleFileChange}
       />
 
@@ -1364,23 +1379,24 @@ export default function App() {
                             </div>
                           </div>
                           <p className="text-base md:text-lg max-w-2xl mx-auto opacity-80">
-                            Client-Side & Heuristic Media Inspection Tool for{' '}
-                            <strong>Images</strong>,{' '}
-                            <strong>Face Swaps</strong>, and{' '}
-                            <strong>Synthetic Video</strong>—paired with an open
-                            digital forensics <strong>Education Hub</strong>.
+                            Server-side image classification powered by{' '}
+                            <strong>prithivMLmods/deepfake-detector-model-v1</strong>{' '}
+                            for <strong>Images</strong> and{' '}
+                            <strong>Sampled Video Frames</strong>—paired with
+                            supporting EXIF checks and an open{' '}
+                            <strong>Education Hub</strong>.
                           </p>
                         </div>
 
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 relative z-10">
                           <StatCard
-                            label="Inspection Type"
-                            value="Heuristic"
+                            label="Classifier Model"
+                            value="SigLIP v1"
                             theme={theme}
                           />
                           <StatCard
-                            label="Forensic Engine"
-                            value="Client + Cloud"
+                            label="Media Support"
+                            value="Image + Frames"
                             theme={theme}
                           />
                           <StatCard
@@ -1455,7 +1471,7 @@ export default function App() {
                           <SelectionCard
                             icon={FileImage}
                             title="Image Analysis"
-                            desc="Scan static photos, profile pictures, and digital artwork (JPG, PNG, WEBP)."
+                            desc="Classify static photos and digital imagery via prithivMLmods/deepfake-detector-model-v1 (JPG, PNG, WEBP — max 10MB)."
                             onClick={() => {
                               setAnalysisType('image');
                               setCurrentStep(3);
@@ -1465,7 +1481,7 @@ export default function App() {
                           <SelectionCard
                             icon={FileVideo}
                             title="Video Analysis"
-                            desc="Deep frame-by-frame forensics for MP4, MOV, and AVI files."
+                            desc="Limited — image-frame check only: samples still frames from MP4, MOV, and AVI clips (max 10MB)."
                             onClick={() => {
                               setAnalysisType('video');
                               setCurrentStep(3);
@@ -1617,7 +1633,11 @@ export default function App() {
                                       Drop {analysisType} or Click to Browse
                                     </div>
                                     <div className="text-xs opacity-60">
-                                      Max file size: 50MB
+                                      Max file size: 10MB (
+                                      {analysisType === 'video'
+                                        ? 'MP4, MOV, AVI — sampled image-frame check only'
+                                        : 'JPG, PNG, WEBP'}
+                                      )
                                     </div>
                                   </div>
                                 )}
@@ -1697,6 +1717,14 @@ export default function App() {
                                   ? 'AI Generated'
                                   : 'Authentic Media'}
                               </h2>
+                              {result?.videoFrameLimited && (
+                                <p className="mt-2 text-xs font-mono uppercase tracking-wider text-amber-300">
+                                  Limited — image-frame check only (
+                                  {result.framesAnalyzed || 1} sampled frame
+                                  {(result.framesAnalyzed || 1) > 1 ? 's' : ''};
+                                  no audio or temporal motion analysis)
+                                </p>
+                              )}
                               <div className="mt-5 flex gap-8">
                                 <div>
                                   <div className="text-xs font-mono uppercase opacity-60">
@@ -1754,7 +1782,7 @@ export default function App() {
                             </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                               <MetricItem
-                                label="Orbital Integrity"
+                                label="Model Classification"
                                 value={
                                   result?.metrics?.faces?.value || 'Unchecked'
                                 }
@@ -1766,7 +1794,7 @@ export default function App() {
                                 theme={theme}
                               />
                               <MetricItem
-                                label="Pixel Frequency"
+                                label="Compression (Supporting)"
                                 value={
                                   result?.metrics?.pixels?.value || 'Unchecked'
                                 }
@@ -1778,7 +1806,7 @@ export default function App() {
                                 theme={theme}
                               />
                               <MetricItem
-                                label="Luminance Consistency"
+                                label="EXIF Check (Supporting)"
                                 value={
                                   result?.metrics?.shadows?.value || 'Unchecked'
                                 }
@@ -1790,7 +1818,7 @@ export default function App() {
                                 theme={theme}
                               />
                               <MetricItem
-                                label="Temporal Artifacts"
+                                label="Scope & Coverage"
                                 value={
                                   result?.metrics?.patterns?.value ||
                                   'Unchecked'
@@ -1890,10 +1918,10 @@ export default function App() {
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <h3 className="text-xs font-mono uppercase tracking-[0.3em] text-[#00F3FF] font-black">
-                                Risk Score & Metadata Explanation
+                                Model Score & Supporting Metadata Notes
                               </h3>
                               <span className="text-[11px] font-mono opacity-60">
-                                Educational & Heuristic Summary
+                                EXIF & Compression are Non-Verdict Supporting Context
                               </span>
                             </div>
                             <ul className="space-y-2.5 text-sm leading-relaxed opacity-85 list-disc pl-5">
@@ -1905,7 +1933,7 @@ export default function App() {
                               ))}
                             </ul>
                             <p className="text-xs opacity-60 pt-2 border-t border-white/10">
-                              Disclaimer: Heuristic scores are informational indicators and should not be used as legal or court evidence.
+                              Disclaimer: Model probabilities from prithivMLmods/deepfake-detector-model-v1 are informational indicators and cannot be used as legal or court evidence.
                             </p>
                           </div>
                         ) : null}
@@ -2004,18 +2032,18 @@ export default function App() {
                   {[
                     {
                       icon: Layers,
-                      title: 'Frequency Domain',
-                      desc: 'Detects invisible repeating diffusion wavelets left behind by generative image models.',
+                      title: 'Image Classification Model',
+                      desc: 'Evaluates JPG, PNG, and WEBP images (max 10MB) server-side using Hugging Face prithivMLmods/deepfake-detector-model-v1.',
                     },
                     {
                       icon: Eye,
-                      title: 'Orbital & Facial Geometry',
-                      desc: 'Inspects corneal light reflections, skin micro-texture, and jawline blending artifacts.',
+                      title: 'Video Frame Sampling',
+                      desc: 'Extracts sampled still frames from MP4, MOV, and AVI clips in-browser (limited — image-frame check only; no audio analysis).',
                     },
                     {
                       icon: Activity,
-                      title: 'Luminance & Shadows',
-                      desc: 'Verifies physical lighting vector alignment and color channel noise variance.',
+                      title: 'Supporting Evidence Only',
+                      desc: 'Surfaces EXIF tags, C2PA markers, and byte density strictly as context—never as a standalone verdict.',
                     },
                     {
                       icon: Lock,
@@ -2801,24 +2829,38 @@ export default function App() {
               <div className="space-y-6 md:space-y-8">
                 <section className="p-6 sm:p-8 rounded-[2rem] border border-white/10 bg-white/5 space-y-4">
                   <h2 className="text-xl font-black uppercase">
-                    01. Core Methodology
+                    01. Active Model & Honest Scope
                   </h2>
                   <p className="leading-relaxed opacity-80 text-sm">
-                    ScanDeepFake employs a hybrid detection pipeline combining{' '}
-                    <strong>Frequency Domain Analysis (FDA)</strong> and{' '}
-                    <strong>Spatial Consistency Checks (SCC)</strong> to isolate
-                    generative wavelets and localized pixel artifacts.
+                    Image classification runs strictly server-side using{' '}
+                    <strong>prithivMLmods/deepfake-detector-model-v1</strong>{' '}
+                    via the Hugging Face Inference API (SigLIP binary image
+                    classification). Uploaded files are validated cleanly (JPG,
+                    PNG, WEBP images and MP4, MOV, AVI videos up to 10MB max).
+                    If the inference backend is unreachable or returns an error,
+                    the scanner fails closed and displays{' '}
+                    <strong>&ldquo;Scan unavailable — please try again&rdquo;</strong>{' '}
+                    without synthetic fallback scores.
                   </p>
                 </section>
 
                 <section className="p-6 sm:p-8 rounded-[2rem] border border-white/10 bg-white/5 space-y-4">
                   <h2 className="text-xl font-black uppercase">
-                    02. Neural Architecture
+                    02. Video Frame Sampling & Supporting Metadata Limits
                   </h2>
                   <p className="leading-relaxed opacity-80 text-sm">
-                    Built on a Vision Transformer (ViT-L/14) and EfficientNet-B7
-                    feature extraction pipeline trained against modern diffusion
-                    and face-swap generators.
+                    Because{' '}
+                    <strong>prithivMLmods/deepfake-detector-model-v1</strong>{' '}
+                    is an image classifier, uploaded videos (MP4, MOV, AVI)
+                    extract up to 4 still frames in your browser and run image
+                    inference per frame—labeled{' '}
+                    <strong>limited — image-frame check only</strong> (no
+                    audio deepfake analysis or temporal motion tracking).
+                    EXIF headers, C2PA packets, and compression density are
+                    shown strictly as supporting evidence and never decide the
+                    verdict. Social media re-compression, filters, heavy
+                    cropping, or unsupported browser video codecs can reduce
+                    accuracy or prevent frame extraction.
                   </p>
                 </section>
 

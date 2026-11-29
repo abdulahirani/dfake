@@ -1,5 +1,16 @@
-const FALLBACK_IMAGE =
-  'https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&fm=webp&q=75&w=640';
+const FALLBACK_IMAGE = '/assets/covers/forensic-default.svg';
+
+const LOCAL_COVER_MAP: Record<string, string> = {
+  'photo-1526374965328-7f61d4dc18c5': '/assets/covers/video-clues.svg',
+  'photo-1550751827-4bd374c3f58b': '/assets/covers/face-swap.svg',
+  'photo-1563986768609-322da13575f3': '/assets/covers/security-privacy.svg',
+  'photo-1677442136019-21780ecad995': '/assets/covers/forensic-default.svg',
+  'photo-1510511459019-5dda7724fd87': '/assets/covers/video-clues.svg',
+  'photo-1589254065878-42c9da997008': '/assets/covers/audio-voice.svg',
+  'photo-1614064641938-3bbee52942c7': '/assets/covers/security-privacy.svg',
+  'photo-1558494949-ef010cbdcc31': '/assets/covers/exif-metadata.svg',
+  'photo-1618005182384-a83a8bd57fbe': '/assets/covers/forensic-default.svg',
+};
 
 export function extractDriveFileId(url: string): string | null {
   if (!url) return null;
@@ -18,10 +29,14 @@ export function extractDriveFileId(url: string): string | null {
   return null;
 }
 
+export function getFallbackCoverImage(): string {
+  return FALLBACK_IMAGE;
+}
+
 /**
- * Converts Google Drive and Unsplash image URLs into fast, resized WebP URLs.
- * - Google Drive links -> `https://lh3.googleusercontent.com/d/<ID>=w<width>-rw` (WebP CDN)
- * - Unsplash links -> `?auto=format&fit=crop&fm=webp&q=75&w=<width>`
+ * Resolves article cover URLs reliably:
+ * - Maps legacy Unsplash starter URLs to bundled local SVG covers so cards never break
+ * - Converts Google Drive links -> `https://lh3.googleusercontent.com/d/<ID>=w<width>-rw`
  */
 export function optimizeImageUrl(
   rawUrl?: string | null,
@@ -30,24 +45,18 @@ export function optimizeImageUrl(
   const url = (rawUrl || '').trim();
   if (!url) return FALLBACK_IMAGE;
 
+  if (url.includes('images.unsplash.com')) {
+    for (const [key, localPath] of Object.entries(LOCAL_COVER_MAP)) {
+      if (url.includes(key)) {
+        return localPath;
+      }
+    }
+    return FALLBACK_IMAGE;
+  }
+
   const driveId = extractDriveFileId(url);
   if (driveId) {
     return `https://lh3.googleusercontent.com/d/${driveId}=w${width}-rw`;
-  }
-
-  if (url.includes('images.unsplash.com')) {
-    try {
-      const parsed = new URL(url);
-      parsed.searchParams.set('auto', 'format');
-      parsed.searchParams.set('fit', 'crop');
-      parsed.searchParams.set('fm', 'webp');
-      parsed.searchParams.set('q', '75');
-      parsed.searchParams.set('w', String(width));
-      return parsed.toString();
-    } catch {
-      const sep = url.includes('?') ? '&' : '?';
-      return `${url}${sep}auto=format&fit=crop&fm=webp&q=75&w=${width}`;
-    }
   }
 
   return url;
@@ -55,9 +64,9 @@ export function optimizeImageUrl(
 
 export function buildWebpSrcSet(rawUrl?: string | null): string | undefined {
   const url = (rawUrl || '').trim();
-  if (!url) return undefined;
+  if (!url || url.includes('images.unsplash.com')) return undefined;
 
-  if (extractDriveFileId(url) || url.includes('images.unsplash.com')) {
+  if (extractDriveFileId(url)) {
     return [400, 640, 960]
       .map((w) => `${optimizeImageUrl(url, w)} ${w}w`)
       .join(', ');

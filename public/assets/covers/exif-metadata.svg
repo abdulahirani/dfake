@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <rect width="800" height="450" fill="#030712"/>
+  <g fill="#0F172A" stroke="#00F3FF" stroke-opacity="0.45" stroke-width="2">
+    <rect x="150" y="100" width="500" height="240" rx="18"/>
+  </g>
+  <g fill="#00F3FF" font-family="monospace" font-size="18">
+    <text x="190" y="155" opacity="0.9">EXIF / CONTAINER HEADER</text>
+    <text x="190" y="198" fill="#94A3B8" font-size="15">Make: Camera Sensor Tag</text>
+    <text x="190" y="232" fill="#94A3B8" font-size="15">Compression: Bits-Per-Pixel</text>
+    <text x="190" y="266" fill="#94A3B8" font-size="15">C2PA / XMP: Envelope Marker</text>
+    <text x="190" y="302" fill="#00FF94" font-size="15">STATUS: SUPPORTING EVIDENCE</text>
+  </g>
+  <text x="400" y="395" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="16" letter-spacing="4">EXIF METADATA &amp; PROVENANCE</text>
+</svg>

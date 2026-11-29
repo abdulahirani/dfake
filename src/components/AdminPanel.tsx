@@ -56,20 +56,28 @@ interface AdminPanelProps {
 
 const CURATED_COVER_IMAGES = [
   {
-    label: 'Cyber Matrix',
-    url: 'https://images.unsplash.com/photo-1550751827-4bd374c3f58b',
+    label: 'Forensic Shield',
+    url: '/assets/covers/forensic-default.svg',
   },
   {
-    label: 'Neural Core',
-    url: 'https://images.unsplash.com/photo-1677442136019-21780ecad995',
+    label: 'Face Swap Audit',
+    url: '/assets/covers/face-swap.svg',
   },
   {
-    label: 'Data Vault',
-    url: 'https://images.unsplash.com/photo-1563986768609-322da13575f3',
+    label: 'Video Frames',
+    url: '/assets/covers/video-clues.svg',
   },
   {
-    label: 'Audio Wave',
-    url: 'https://images.unsplash.com/photo-1589254065878-42c9da997008',
+    label: 'EXIF Metadata',
+    url: '/assets/covers/exif-metadata.svg',
+  },
+  {
+    label: 'Audio Literacy',
+    url: '/assets/covers/audio-voice.svg',
+  },
+  {
+    label: 'Privacy Shield',
+    url: '/assets/covers/security-privacy.svg',
   },
 ];
 
@@ -170,7 +178,7 @@ export default function AdminPanel({
       title: '',
       desc: '',
       date: todayFormatted,
-      imageUrl: 'https://images.unsplash.com/photo-1550751827-4bd374c3f58b',
+      imageUrl: '/assets/covers/forensic-default.svg',
       alt: 'ScanDeepFake AI forensic report cover',
       content: '<h2>Key Forensic Findings</h2><p>Write your daily forensic analysis or news update here...</p>',
       category: 'Daily Brief',

@@ -1,88 +1,89 @@
 {
   "faqs": [
     {
-      "q": "How to spot deepfake videos in 2026?",
-      "a": "In 2026, spotting deepfakes requires looking for microscopic texture inconsistencies and the 'diffusion hum'—a specific frequency pattern found in generative synthesis. ScanDeepFake automates this forensic deep-scan."
+      "q": "How does ScanDeepFake analyze uploaded images?",
+      "a": "ScanDeepFake sends uploaded images (JPG, PNG, WEBP up to 10MB) server-side to the Hugging Face `prithivMLmods/deepfake-detector-model-v1` image classification model and surfaces its synthetic vs. real label and confidence alongside supporting EXIF and compression metadata."
     },
     {
       "q": "Free AI image integrity check: Is it reliable?",
-      "a": "ScanDeepFake performs client-side technical inspections and multi-signal heuristic checks to highlight common synthetic anomalies. Because no automated detector is 100% infallible, treat probability scores as informative indicators alongside source verification."
+      "a": "ScanDeepFake combines real classification output from `prithivMLmods/deepfake-detector-model-v1` with supporting EXIF and compression checks. No automated detector is 100% infallible, so treat scores as indicative signals alongside manual source verification."
     },
     {
-      "q": "Detecting AI face swap online effortlessly.",
-      "a": "Using our simplified 5-step workflow, you can drop any image or video to perform an instant face-swap detection. We analyze orbital integrity and pixel variance to find even subtle swaps."
+      "q": "How are uploaded video files handled?",
+      "a": "For supported videos (MP4, MOV, AVI up to 10MB), ScanDeepFake extracts sampled still frames in your browser and runs each frame through `prithivMLmods/deepfake-detector-model-v1`. Video checks are explicitly marked 'limited — image-frame check only' and do not inspect audio tracks or temporal motion."
     },
     {
       "q": "What are the signs of a manipulated AI image?",
-      "a": "Look for non-linear shadows, irregular textures in hair or fabric, and perfect geometric symmetry which rarely exists in nature. AI often fails to render lighting that matches the entire scene consistently."
+      "a": "Look for non-linear shadows, irregular textures in hair or fabric, warped background text, mismatched reflections in eyes, and asymmetrical glasses or jewelry."
     },
     {
       "q": "Can deepfakes be detected with 100% accuracy?",
-      "a": "No forensic tool can claim 100% accuracy because generative technology evolves daily. However, by combining multiple forensic layers (Pixel, Frequency, Temporal), we help surface subtle synthetic anomalies."
+      "a": "No detector can claim 100% accuracy. Generative models evolve constantly, and heavy re-compression, filters, or cropping can affect `prithivMLmods/deepfake-detector-model-v1` classification scores."
     },
     {
       "q": "Does ScanDeepFake work on WhatsApp, Telegram or Instagram videos?",
-      "a": "Yes. You can download the video from WhatsApp, Telegram, or Instagram and upload it directly. We support common mobile formats (MP4, MOV, WebM). For best results, use the original file instead of a heavily compressed screenshot or screen recording."
+      "a": "You can download MP4 or MOV clips from WhatsApp, Telegram, or Instagram (max 10 MB) and scan sampled still frames. Note that social platforms heavily compress videos, which lowers frame clarity and reduces detection accuracy."
     },
     {
       "q": "Can it detect face-swap deepfakes in live video calls?",
-      "a": "It can analyze a recorded video of the call. Live real-time detection during an ongoing call is not supported yet. The best protection against live deepfake calls is still to hang up and call back on a known number."
+      "a": "No real-time live call monitoring is supported. You can upload a saved MP4, MOV, or AVI recording (up to 10 MB) for sampled image-frame classification, and always verify urgent requests via a known phone number."
     },
     {
       "q": "Is the result 100% accurate?",
-      "a": "No tool is 100% accurate. ScanDeepFake gives a probability score based on multiple forensic signals (frequency artifacts, facial geometry, lighting consistency, etc.). Treat the result as strong evidence, not absolute proof, and always combine it with source verification."
+      "a": "No tool is 100% accurate. `prithivMLmods/deepfake-detector-model-v1` returns a classification probability for images or sampled video frames. Always combine the score with source verification."
     },
     {
       "q": "Do you store or use my uploaded photos/videos for AI training?",
-      "a": "No. Media is processed in temporary (ephemeral) cloud instances and permanently deleted immediately after analysis. We never store your files, never sell them, and never use them to train our models."
+      "a": "No. Uploaded files are processed ephemerally for classification and deleted immediately after analysis completes. We never store your files permanently, sell them, or use them to train our models."
     },
     {
-      "q": "Can it detect AI-generated images from Midjourney, Flux, ChatGPT, or Sora?",
-      "a": "Yes. Our engine is trained against modern diffusion models and face-swap techniques. Accuracy is higher on original files and lower on heavily compressed or screenshotted versions."
+      "q": "Can it detect AI-generated images from modern generators?",
+      "a": "The server backend runs `prithivMLmods/deepfake-detector-model-v1` via the Hugging Face Inference API, which was trained to distinguish synthetic vs. authentic imagery. Performance is strongest on uncropped originals and weaker on heavily compressed, screenshotted, or unseen generator styles."
     },
     {
       "q": "What file types and size limits do you support?",
-      "a": "We currently support common image formats (JPG, PNG, WebP) and video formats (MP4, MOV, WebM). Maximum recommended size is 50 MB for smooth analysis. Larger files may take longer or fail."
+      "a": "ScanDeepFake strictly accepts JPG, PNG, and WEBP images and MP4, MOV, and AVI videos up to a maximum file size of 10 MB. Other formats or larger files are rejected automatically."
     },
     {
       "q": "Why does a real photo sometimes get flagged as AI?",
-      "a": "False positives can happen with heavily edited, filtered, upscaled, or studio-lit photos. If you believe the result is wrong, try uploading the original unedited file and cross-check with another detector or the original source."
+      "a": "False positives can happen with heavily edited, filtered, upscaled, screenshots, or aggressively re-compressed images. Try uploading the original unedited file (JPG/PNG/WEBP under 10 MB) and verify the source manually."
     },
     {
       "q": "Can I check a video by pasting a YouTube or TikTok link?",
-      "a": "Currently we only support direct file upload. Link/URL analysis is planned for a future update. For now, download the video and upload the file."
+      "a": "Currently we only support direct file upload (MP4, MOV, AVI up to 10 MB). URL pasting is not supported."
     },
     {
-      "q": "How is ScanDeepFake different from free tools like Hive or AI or Not?",
-      "a": "Most free tools give only a single score. We combine multiple forensic methods (frequency domain, geometry, lighting, and temporal consistency) and focus on zero-retention privacy. We also explain the signals instead of just giving a yes/no."
+      "q": "What happens if the classification model backend is offline?",
+      "a": "ScanDeepFake never guesses or invents fallback verdicts from file sizes or EXIF tags. If the inference backend is unreachable or returns an error, the scanner clearly displays 'Scan unavailable — please try again'."
     },
     {
-      "q": "What should I do if the tool says a video is likely a deepfake?",
+      "q": "What should I do if the tool says media is likely synthetic?",
       "a": "• Do not share or act on it immediately.\n• Check the original source (verified accounts, news outlets).\n• Reverse-search key frames.\n• If it's a financial or emergency request, hang up and verify through another channel."
     },
     {
       "q": "Does compression or screenshotting reduce detection accuracy?",
-      "a": "Yes. Heavy compression, re-encoding, and screenshots remove many forensic traces. Always try to use the highest quality original file available for better results."
+      "a": "Yes. Heavy compression, re-encoding, and screenshots strip visual detail and metadata. Always try to use the highest quality original file under 10 MB when available."
     },
     {
       "q": "Is ScanDeepFake free forever?",
-      "a": "Basic scanning is free and does not require an account. We may introduce optional paid features later (batch analysis, API, detailed reports), but the core free scanner will remain available."
+      "a": "Basic scanning is free and does not require an account. Educational guides remain freely accessible to help anyone learn deepfake verification techniques."
     }
   ],
   "settings": {
     "siteName": "ScanDeepFake",
-    "siteDescription": "Client-Side & Heuristic Media Inspection Tool, Forensic Guides & Education Hub",
+    "siteDescription": "Deepfake Image Classification (prithivMLmods/deepfake-detector-model-v1), Sampled Video Frame Check & Education Hub",
     "domain": "https://scandeepfake.web.app",
-    "faviconUrl": "https://drive.google.com/file/d/1ItwJWTrsNOvMOoTj6vwFIY-J-QZlCOHJ/view?usp=drive_link",
+    "faviconUrl": "/favicon.ico",
     "adsEnabled": false,
     "adsClient": "ca-pub-0000000000000000",
-    "customAdCode": ""
+    "customAdCode": "",
+    "faqCatalogVersion": "2026-11-model-v2"
   },
   "legal": {
-    "privacy": "Our commitment to your privacy is absolute. ScanDeepFake is built on strict zero-retention and transparency principles.\n\n1. Media Processing & Zero-Retention: Basic technical inspections (resolution, MIME container, compression density, and header checks) occur directly inside your browser, while deeper heuristic verification runs inside isolated, temporary (ephemeral) cloud instances. Uploaded images and videos are permanently deleted immediately after analysis completes—we never save user media on our servers.\n2. Zero Sale & Zero AI Training: We never sell, rent, or share user photos or videos with third parties, and we never use your uploaded media to train, fine-tune, or improve AI models.\n3. Anonymized Usage Metrics: We may collect anonymized, aggregated technical telemetry (such as error counts or page views—containing zero media content or personally identifiable information) to keep the platform reliable.\n4. Google AdSense & DoubleClick DART Cookie: Third-party vendors, including Google, use cookies (such as the Google DoubleClick DART cookie) to serve ads based on a user's prior visits to ScanDeepFake or other websites on the Internet. Google's use of advertising cookies enables it and its partners to serve personalized advertisements to you based on your browsing visits.\n5. Managing & Opting Out of Cookies: You may opt out of personalized advertising by visiting Google Ads Settings (https://adssettings.google.com) or by visiting www.aboutads.info. Your personal scan history list is stored locally in your own browser storage and can be cleared at any time.",
-    "terms": "By accessing ScanDeepFake, you agree to these terms of use:\n\n1. Educational & Verification License: You are granted a non-exclusive license to use our media inspection tools and Education Hub articles for personal, journalistic, educational, or informational verification.\n2. Prohibited Conduct: You may not use ScanDeepFake for unlawful harassment, defamation, scraping, or automated abusive traffic against our infrastructure.\n3. Probabilistic Outputs: Detection results are automated heuristic estimates and do not constitute formal legal authentication.\n4. Intellectual Property: Our interface, educational guides, and documentation remain the intellectual property of ScanDeepFake.\n5. Availability: We may update features, file limits, or documentation at any time to maintain service stability.",
-    "disclaimer": "Please read the following disclaimer carefully before relying on any ScanDeepFake output:\n\n1. Educational & Informational Purpose Only: ScanDeepFake is provided strictly for educational, research, and general informational media-literacy purposes.\n2. Not Legal or Court-Admissible Evidence: Automated probability scores, compression indicators, and metadata checks are heuristic estimates—they are NOT definitive proof of authenticity or fabrication and MUST NOT be used as legal proof or court evidence in criminal, civil, or official proceedings.\n3. False Positives & False Negatives: Legitimate images edited with filters, cropped, screenshotted, or compressed by messaging apps may receive elevated risk scores, while newly released generative models may evade heuristic signals.\n4. Independent Verification Required: Always combine automated inspection results with primary source confirmation, trusted news reporting, and human review. ScanDeepFake assumes no liability for actions or decisions made based on scan outputs.",
-    "about": "Welcome to ScanDeepFake—an open digital media literacy and heuristic inspection platform dedicated to protecting everyday people, journalists, and organizations against digital misinformation and AI-driven scams.\n\nOur vision is simple: everyone deserves straightforward, free tools and practical knowledge to question suspicious photos, videos, and voice notes before sharing media or sending money.\n\nInstead of offering an opaque black box, ScanDeepFake combines fast client-side and ephemeral zero-retention technical inspection (checking resolution, compression density, and EXIF metadata) with an in-depth Education Hub explaining real visual clues, metadata forensics, and anti-fraud safeguards.",
-    "docs": "ScanDeepFake combines client-side structural media inspection (resolution, format, byte compression density, and binary EXIF/XMP/ICC header presence) with ephemeral multi-signal heuristic analysis."
+    "privacy": "Our commitment to your privacy is absolute. ScanDeepFake is built on strict zero-retention and transparency principles.\n\n1. Media Processing & Zero-Retention: Uploaded images (and sampled video frames) are transmitted over HTTPS to our ephemeral server endpoint and evaluated using prithivMLmods/deepfake-detector-model-v1 via the Hugging Face Inference API. Files are discarded immediately after classification completes—we never save user photos or videos on our servers.\n2. Zero Sale & Zero AI Training: We never sell, rent, or share user photos or videos with third parties, and we never use your uploaded media to train or fine-tune AI models.\n3. Anonymized Usage Metrics: We may collect anonymized, aggregated technical telemetry (such as error counts or page views—containing zero media content or personally identifiable information) to keep the platform reliable.\n4. Google AdSense & DoubleClick DART Cookie: Third-party vendors, including Google, use cookies (such as the Google DoubleClick DART cookie) to serve ads based on a user's prior visits to ScanDeepFake or other websites on the Internet. Google's use of advertising cookies enables it and its partners to serve personalized advertisements to you based on your browsing visits.\n5. Managing & Opting Out of Cookies: You may opt out of personalized advertising by visiting Google Ads Settings (https://adssettings.google.com) or by visiting www.aboutads.info. Your personal scan history list is stored locally in your own browser storage and can be cleared at any time.",
+    "terms": "By accessing ScanDeepFake, you agree to these terms of use:\n\n1. Educational & Verification License: You are granted a non-exclusive license to use our media inspection tools and Education Hub articles for personal, journalistic, educational, or informational verification.\n2. Prohibited Conduct: You may not use ScanDeepFake for unlawful harassment, defamation, scraping, or automated abusive traffic against our infrastructure.\n3. Probabilistic Outputs: Detection results from prithivMLmods/deepfake-detector-model-v1 (including video checks marked limited — image-frame check only) are automated model probabilities and do not constitute formal legal authentication.\n4. Intellectual Property: Our interface, educational guides, and documentation remain the intellectual property of ScanDeepFake.\n5. Availability: If the inference backend is unavailable, scans fail closed without synthetic fallback verdicts.",
+    "disclaimer": "Please read the following disclaimer carefully before relying on any ScanDeepFake output:\n\n1. Educational & Informational Purpose Only: ScanDeepFake is provided strictly for educational, research, and general informational media-literacy purposes.\n2. Not Legal or Court-Admissible Evidence: Automated classification scores from prithivMLmods/deepfake-detector-model-v1, compression indicators, and metadata checks are probabilistic indicators—they are NOT definitive proof of authenticity or fabrication and MUST NOT be used as legal proof or court evidence in criminal, civil, or official proceedings.\n3. Model & Video Limitations: False positives and false negatives can occur, especially on edited, cropped, or compressed social media files. Video analysis evaluates sampled still frames only ('limited — image-frame check only') without audio or inter-frame temporal forensics.\n4. Independent Verification Required: Always combine automated inspection results with primary source confirmation, trusted news reporting, and human review. ScanDeepFake assumes no liability for actions or decisions made based on scan outputs.",
+    "about": "Welcome to ScanDeepFake—an open digital media literacy and deepfake classification platform dedicated to protecting everyday people, journalists, and organizations against digital misinformation and AI-driven scams.\n\nOur vision is simple: everyone deserves straightforward, free tools and practical knowledge to question suspicious photos and videos before sharing media or sending money.\n\nInstead of hiding behind opaque promises, ScanDeepFake clearly documents the image classifier it runs (prithivMLmods/deepfake-detector-model-v1), labels video checks honestly as sampled still-frame inspections, displays supporting EXIF and compression data without using them as fake-or-real verdicts, and shares practical visual detection guides in our Education Hub.",
+    "docs": "ScanDeepFake uses prithivMLmods/deepfake-detector-model-v1 via the Hugging Face Inference API for image classification (JPG, PNG, WEBP up to 10MB), browser frame sampling for videos (MP4, MOV, AVI up to 10MB; limited — image-frame check only), and EXIF/compression inspection strictly as supporting evidence."
   }
 }

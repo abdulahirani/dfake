@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Shield } from 'lucide-react';
-import { buildWebpSrcSet, optimizeImageUrl } from '../lib/image';
+import {
+  buildWebpSrcSet,
+  getFallbackCoverImage,
+  optimizeImageUrl,
+} from '../lib/image';
 
 interface OptimizedImageProps {
   src?: string | null;
@@ -24,10 +28,12 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
   const optimizedSrc = optimizeImageUrl(src, width);
   const srcSet = buildWebpSrcSet(src);
   const imgRef = useRef<HTMLImageElement>(null);
+  const [activeSrc, setActiveSrc] = useState(optimizedSrc);
   const [loaded, setLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
+    setActiveSrc(optimizedSrc);
     setHasError(false);
     if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
       setLoaded(true);
@@ -40,7 +46,7 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
     <div
       className={`relative w-full h-full overflow-hidden bg-slate-900/70 ${containerClassName}`}
     >
-      {/* Fast lightweight shimmer while remote image streams */}
+      {/* Fast lightweight shimmer while image loads */}
       {!loaded && !hasError && (
         <div
           aria-hidden="true"
@@ -58,9 +64,9 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
       ) : (
         <img
           ref={imgRef}
-          src={optimizedSrc}
-          srcSet={srcSet}
-          sizes={srcSet ? sizes : undefined}
+          src={activeSrc}
+          srcSet={activeSrc === optimizedSrc ? srcSet : undefined}
+          sizes={activeSrc === optimizedSrc && srcSet ? sizes : undefined}
           alt={alt}
           width={width}
           height={Math.round((width * 9) / 16)}
@@ -70,8 +76,13 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = ({
           referrerPolicy="no-referrer"
           onLoad={() => setLoaded(true)}
           onError={() => {
-            setHasError(true);
-            setLoaded(true);
+            const fallback = getFallbackCoverImage();
+            if (activeSrc !== fallback) {
+              setActiveSrc(fallback);
+            } else {
+              setHasError(true);
+              setLoaded(true);
+            }
           }}
           className={`w-full h-full object-cover transition-opacity duration-300 ${
             loaded ? 'opacity-100' : 'opacity-0'

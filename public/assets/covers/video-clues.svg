@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#050816"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <g stroke="#00F3FF" stroke-opacity="0.1" stroke-width="1">
+    <path d="M0 112 H800 M0 225 H800 M0 338 H800"/>
+    <path d="M200 0 V450 M400 0 V450 M600 0 V450"/>
+  </g>
+  <rect x="210" y="105" width="380" height="230" rx="20" fill="#0B1120" stroke="#00F3FF" stroke-opacity="0.5" stroke-width="3"/>
+  <circle cx="400" cy="220" r="64" fill="#00F3FF" fill-opacity="0.08" stroke="#00F3FF" stroke-width="3"/>
+  <polygon points="386,192 430,220 386,248" fill="#00F3FF"/>
+  <path d="M230 140 H265 M230 140 V175 M570 140 H535 M570 140 V175 M230 300 H265 M230 300 V265 M570 300 H535 M570 300 V265" stroke="#00FF94" stroke-width="3" fill="none"/>
+  <text x="400" y="392" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="16" letter-spacing="4">VIDEO FRAME VERIFICATION</text>
+</svg>

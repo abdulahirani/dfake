@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <rect width="800" height="450" fill="#030712"/>
+  <rect x="180" y="100" width="440" height="230" rx="24" fill="#0F172A" stroke="#00FF94" stroke-opacity="0.5" stroke-width="3"/>
+  <rect x="355" y="155" width="90" height="80" rx="12" fill="none" stroke="#00F3FF" stroke-width="4"/>
+  <path d="M372 155 V132 A28 28 0 0 1 428 132 V155" fill="none" stroke="#00F3FF" stroke-width="4"/>
+  <circle cx="400" cy="195" r="9" fill="#00FF94"/>
+  <text x="400" y="285" text-anchor="middle" fill="#00FF94" font-family="monospace" font-size="16" letter-spacing="3">ZERO-RETENTION PROTOCOL</text>
+  <text x="400" y="395" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="16" letter-spacing="4">DIGITAL SAFETY &amp; PRIVACY</text>
+</svg>

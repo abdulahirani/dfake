@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450">
+  <rect width="800" height="450" fill="#030712"/>
+  <circle cx="400" cy="220" r="150" fill="#1E40AF" fill-opacity="0.16"/>
+  <rect x="260" y="95" width="280" height="250" rx="28" fill="#0B1120" stroke="#1E40AF" stroke-width="3"/>
+  <ellipse cx="400" cy="205" rx="68" ry="82" fill="none" stroke="#00F3FF" stroke-width="3"/>
+  <path d="M355 190 H380 M420 190 H445 M375 245 Q400 262 425 245" stroke="#00F3FF" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <line x1="285" y1="205" x2="515" y2="205" stroke="#00FF94" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="400" y="395" text-anchor="middle" fill="#94A3B8" font-family="monospace" font-size="16" letter-spacing="4">FACE SWAP &amp; SYNTHESIS AUDIT</text>
+</svg>

@@ -163,7 +163,7 @@ export function sanitizePostPayload(post: Post, isUpdate: boolean) {
     .trim()
     .slice(0, 64);
   const imageUrl = (
-    post.imageUrl || 'https://images.unsplash.com/photo-1550751827-4bd374c3f58b'
+    post.imageUrl || '/assets/covers/forensic-default.svg'
   )
     .trim()
     .slice(0, 1000);
@@ -240,7 +240,7 @@ export async function saveConfigToFirestore(config: AppConfig) {
     faqs: sanitizedFaqs,
     settings: {
       ...(config.settings || {}),
-      faqCatalogVersion: '2026-11-adsense',
+      faqCatalogVersion: '2026-11-model-v2',
     },
     legal: config.legal || {},
     updatedAt: serverTimestamp(),
