@@ -511,7 +511,7 @@ app.get("/api/ads-config", (_req, res) => {
   const adsEnabled = raw === "1" || raw === "true";
   res.json({
     adsEnabled,
-    provider: "unity",
+    provider: "levelplay",
     banner: true,
     mrec: true,
     interstitial: true,
