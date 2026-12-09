@@ -4,6 +4,7 @@ import fs from "fs-extra";
 import multer from "multer";
 import exifParser from "exif-parser";
 import dotenv from "dotenv";
+import { spawn } from "child_process";
 
 dotenv.config();
 
@@ -14,9 +15,21 @@ const POSTS_FILE = path.join(process.cwd(), "posts.json");
 const CONFIG_FILE = path.join(process.cwd(), "config.json");
 
 const HF_MODEL_ID = "prithivMLmods/deepfake-detector-model-v1";
-const HF_INFERENCE_URL =
-  process.env.HF_INFERENCE_URL?.trim() ||
-  `https://router.huggingface.co/hf-inference/models/${HF_MODEL_ID}`;
+// Local inference (primary, no paid API): detect_local.py runs the same
+// SigLIP model on CPU inside this Space. The paid HF Inference API is NO
+// LONGER used — it now returns HTTP 402 (pre-paid credits / PRO required),
+// which is why scans used to fail with "Scan unavailable".
+const LOCAL_DETECT_URL =
+  process.env.LOCAL_DETECT_URL?.trim() || "http://127.0.0.1:8001";
+const LOCAL_CONFIDENCE_THRESHOLD = Number(
+  process.env.LOCAL_CONFIDENCE_THRESHOLD || 70
+);
+// Gemini vision (secondary only): used when the local model is unavailable
+// or its confidence is below the threshold. Key is server-side only
+// (GEMINI_API_KEY env secret), never in the frontend or the APK.
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+const GEMINI_REVIEW_NOTE =
+  "AI visual review, not a certified forensic verdict.";
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB strict limit
 
 const ALLOWED_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
@@ -275,6 +288,190 @@ async function generateSeoFiles() {
   }
 }
 
+// --- Local detector sidecar (detect_local.py) + Gemini fallback ---
+// The sidecar loads prithivMLmods/deepfake-detector-model-v1 once and
+// classifies images on CPU inside this Space. No token is needed for it.
+let localSidecarStarted = false;
+function startLocalSidecar() {
+  if (localSidecarStarted) return;
+  localSidecarStarted = true;
+  if (process.env.DISABLE_LOCAL_DETECT === "1") {
+    console.log("Local detector disabled (DISABLE_LOCAL_DETECT=1).");
+    return;
+  }
+  try {
+    const child = spawn("python3", ["detect_local.py"], {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout?.on("data", (d: Buffer) =>
+      console.log(`[local-detect] ${d.toString().trim()}`)
+    );
+    child.stderr?.on("data", (d: Buffer) =>
+      console.error(`[local-detect] ${d.toString().trim().slice(0, 500)}`)
+    );
+    child.on("exit", (code) =>
+      console.error(`[local-detect] sidecar exited with code ${code}`)
+    );
+    console.log("Local detector sidecar started (python3 detect_local.py).");
+  } catch (err) {
+    console.error("Could not start local detector sidecar:", err);
+  }
+}
+
+let localReadyPromise: Promise<boolean> | null = null;
+async function waitForLocalReady(timeoutMs = 120000): Promise<boolean> {
+  if (localReadyPromise) return localReadyPromise;
+  localReadyPromise = (async () => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(`${LOCAL_DETECT_URL}/health`, {
+          signal: controller.signal,
+        });
+        clearTimeout(t);
+        if (res.ok) return true;
+      } catch {
+        // sidecar still starting — retry
+      }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    return false;
+  })();
+  return localReadyPromise;
+}
+
+interface LocalVerdict {
+  detected: boolean;
+  confidence: number;
+  topLabel: string;
+  predictions: HfClassificationItem[];
+}
+
+async function callLocalDetect(
+  buffer: Buffer,
+  mime: string
+): Promise<LocalVerdict | null> {
+  const ready = await waitForLocalReady();
+  if (!ready) {
+    console.error("Local detector sidecar not ready.");
+    return null;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
+  try {
+    const res = await fetch(`${LOCAL_DETECT_URL}/classify`, {
+      method: "POST",
+      headers: { "Content-Type": mime },
+      body: new Uint8Array(buffer),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.error(`Local detector HTTP ${res.status}.`);
+      return null;
+    }
+    const json: any = await res.json();
+    if (
+      typeof json.detected !== "boolean" ||
+      typeof json.confidence !== "number" ||
+      !Array.isArray(json.predictions)
+    ) {
+      console.error("Local detector returned an unexpected shape.");
+      return null;
+    }
+    return {
+      detected: json.detected,
+      confidence: json.confidence,
+      topLabel: json.topLabel || (json.detected ? "Fake" : "Real"),
+      predictions: json.predictions,
+    };
+  } catch (err) {
+    console.error("Local detector request failed:", err);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+interface GeminiVerdict {
+  detected: boolean;
+  confidence: number;
+  reasons: string[];
+}
+
+async function geminiReview(
+  buffer: Buffer,
+  mime: string
+): Promise<GeminiVerdict | null> {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const prompt = `You are a forensic image analyst. Examine this image for AI-generation / deepfake signs: unnatural hands, teeth, eyes, skin texture, lighting/shadow mismatch, blending or warping at face edges, garbled text, inconsistent reflections. Reply with ONLY this JSON object, no other text: {"detected": true/false, "confidence": 0-100, "reasons": ["short reason", "..."]}. "detected" is true only if the image looks AI-generated or manipulated; false if it looks like an authentic real photo. "confidence" is your confidence in that call (0-100). Give 2-4 short reasons.`;
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                {
+                  inline_data: {
+                    mime_type: mime,
+                    data: buffer.toString("base64"),
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.2,
+            maxOutputTokens: 512,
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.error(`Gemini review HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+      return null;
+    }
+    const json: any = await res.json();
+    const text: string =
+      json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    if (!text) return null;
+    const cleaned = text.replace(/```json|```/g, "").trim();
+    const parsed = JSON.parse(cleaned);
+    if (
+      typeof parsed.detected !== "boolean" ||
+      typeof parsed.confidence !== "number"
+    ) {
+      return null;
+    }
+    const confidence = Math.max(0, Math.min(100, Math.round(parsed.confidence)));
+    const reasons = Array.isArray(parsed.reasons)
+      ? parsed.reasons.filter((r: unknown) => typeof r === "string").slice(0, 4)
+      : [];
+    return { detected: parsed.detected, confidence, reasons };
+  } catch (err) {
+    console.error("Gemini review failed:", err);
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 // API Endpoints
 app.get("/api/health", (req, res) => {
   const appId = req.headers["x-app-id"];
@@ -405,87 +602,60 @@ app.post("/api/detect", (req, res) => {
       metadata = {};
     }
 
-    const hfToken = (
-      process.env.HF_TOKEN ||
-      process.env.HUGGINGFACE_API_KEY ||
-      ""
-    ).trim();
-
-    if (!hfToken) {
-      console.error("Detection unavailable: HF_TOKEN environment variable is missing.");
-      return res.status(503).json({
-        unavailable: true,
-        error:
-          "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
-        filename: req.file.originalname,
-        metadata,
-      });
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
-
-    try {
-      const hfResponse = await fetch(HF_INFERENCE_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${hfToken}`,
-          "Content-Type": verifiedImageMime,
-          "x-wait-for-model": "true",
-        },
-        body: new Uint8Array(buffer),
-        signal: controller.signal,
-      });
-
-      if (!hfResponse.ok) {
-        const errBody = await hfResponse.text().catch(() => "");
-        console.error(
-          `Hugging Face Inference API error (${hfResponse.status}): ${errBody.slice(0, 300)}`
-        );
-        return res.status(503).json({
-          unavailable: true,
-          error:
-            "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
-          filename: req.file.originalname,
-          metadata,
-        });
-      }
-
-      const hfJson = await hfResponse.json();
-      const verdict = parseHfPredictions(hfJson);
-
-      if (!verdict) {
-        console.error("Unexpected Hugging Face response shape:", hfJson);
-        return res.status(503).json({
-          unavailable: true,
-          error:
-            "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
-          filename: req.file.originalname,
-          metadata,
-        });
-      }
-
+    // 1) Primary: local SigLIP model running inside this Space (no paid API).
+    const local = await callLocalDetect(buffer, verifiedImageMime);
+    if (local && local.confidence >= LOCAL_CONFIDENCE_THRESHOLD) {
       return res.json({
-        detected: verdict.detected,
-        confidence: verdict.confidence,
+        detected: local.detected,
+        confidence: local.confidence,
         model: HF_MODEL_ID,
-        topLabel: verdict.topLabel,
-        predictions: verdict.predictions,
+        source: "local-siglip",
+        topLabel: local.topLabel,
+        predictions: local.predictions,
         filename: req.file.originalname,
         metadata,
       });
-    } catch (error) {
-      console.error("Hugging Face inference request failed:", error);
-      return res.status(503).json({
-        unavailable: true,
-        error:
-          "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
-        filename: req.file.originalname,
-        metadata,
-      });
-    } finally {
-      clearTimeout(timeout);
     }
+    if (local) {
+      console.log(
+        `Local model low confidence (${local.confidence}%) — asking Gemini review.`
+      );
+    } else {
+      console.log("Local model unavailable — asking Gemini review.");
+    }
+
+    // 2) Secondary: Gemini vision forensic review (server-side key only),
+    // used when the local model is unavailable or low-confidence.
+    const gemini = await geminiReview(buffer, verifiedImageMime);
+    if (gemini) {
+      return res.json({
+        detected: gemini.detected,
+        confidence: gemini.confidence,
+        model: `${HF_MODEL_ID} + Gemini vision review`,
+        source: "gemini-vision",
+        note: GEMINI_REVIEW_NOTE,
+        topLabel: gemini.detected ? "Fake" : "Real",
+        predictions: [
+          {
+            label: gemini.detected ? "Fake" : "Real",
+            score: gemini.confidence / 100,
+          },
+        ],
+        reasons: gemini.reasons,
+        filename: req.file.originalname,
+        metadata,
+      });
+    }
+
+    // 3) Fail closed: no verdict is ever invented.
+    console.error("Detection unavailable: local model + Gemini both failed.");
+    return res.status(503).json({
+      unavailable: true,
+      error:
+        "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
+      filename: req.file.originalname,
+      metadata,
+    });
   });
 });
 
@@ -533,6 +703,10 @@ async function startServer() {
   }
 
   await generateSeoFiles();
+
+  // Start the local detector sidecar (python3 detect_local.py) so the
+  // SigLIP model is already loaded when the first scan arrives.
+  startLocalSidecar();
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
