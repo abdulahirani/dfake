@@ -333,6 +333,10 @@ async function waitForLocalReady(timeoutMs = 120000): Promise<boolean> {
         });
         clearTimeout(t);
         if (res.ok) return true;
+        // Log the sidecar's own error (e.g. model load failure) so the
+        // Space container log shows WHY it is not ready.
+        const body = await res.text().catch(() => "");
+        console.error(`Local detector not ready: ${body.slice(0, 300)}`);
       } catch {
         // sidecar still starting — retry
       }
@@ -340,7 +344,12 @@ async function waitForLocalReady(timeoutMs = 120000): Promise<boolean> {
     }
     return false;
   })();
-  return localReadyPromise;
+  const ready = await localReadyPromise;
+  // Do NOT cache a failure forever: if the sidecar was only slow (model
+  // still downloading/loading), the next scan must retry instead of
+  // returning "Scan unavailable" for the rest of the container's life.
+  if (!ready) localReadyPromise = null;
+  return ready;
 }
 
 interface LocalVerdict {
@@ -651,6 +660,7 @@ app.post("/api/detect", (req, res) => {
     console.error("Detection unavailable: local model + Gemini both failed.");
     return res.status(503).json({
       unavailable: true,
+      backend: "local-v2",
       error:
         "Model temporarily unavailable — verdict nahi diya ja sakta, thori der baad dobara try karein",
       filename: req.file.originalname,
