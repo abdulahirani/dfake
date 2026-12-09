@@ -971,6 +971,65 @@ app.get("/sitemap-hf.xml", (_req, res) => {
   res.sendFile(path.resolve(p));
 });
 
+// --- Public privacy policy (Amazon Appstore listing, v1.5.0) ---
+// GET /privacy-policy -> the full policy as a readable HTML page.
+// Text is the same as the in-app v1.5.0 policy and the Amazon pack
+// (amazon/privacy-policy.html). It is embedded here (not a file on
+// disk) because the Space runtime image only copies dist/, public/,
+// posts.json, config.json and detect_local.py — a root-level HTML
+// file would not ship. Live URL for the Amazon listing:
+// https://gundkatira-scandeepfake-scanner.hf.space/privacy-policy
+const PRIVACY_POLICY_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy — ScanDeepFake</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; color: #1a1a1a; line-height: 1.6; }
+  h1 { font-size: 28px; margin-bottom: 4px; }
+  h2 { font-size: 19px; margin-top: 28px; color: #0d9488; }
+  .meta { color: #666; font-size: 14px; }
+  a { color: #0d9488; }
+</style>
+</head>
+<body>
+<h1>Privacy Policy — ScanDeepFake</h1>
+<p class="meta">Last updated: 9 December 2026<br>Developer: Gund Katira<br>Contact: <a href="mailto:business.gundkatira@gmail.com">business.gundkatira@gmail.com</a></p>
+
+<p>ScanDeepFake is an AI deepfake detector for photos and videos. This policy explains what data the app collects, how it is used, and what is never collected. The app is free, needs no account, and works only with an internet connection, because detection runs on our server.</p>
+
+<h2>1. What we collect and why</h2>
+<p><strong>(a) The photo or video you choose to scan.</strong> When you tap CHECK DEEPFAKE, the image or video you selected is sent to the ScanDeepFake detection server (hosted on Hugging Face Spaces) so the AI detector can classify it. That is the only purpose. The file is <strong>deleted immediately after the scan</strong>. It is never stored, never sold, and never used to train AI models.</p>
+<p><strong>(b) A device identifier (Android ID).</strong> With each scan the app sends the device's Android ID to the same server, only to enforce the daily free-scan limit (5 free scans per device per day). The Android ID is stable if you reinstall the app and changes only if you factory-reset the phone. It is never linked to your name, phone number, email, or any account, and it is never used for any other purpose.</p>
+<p><strong>(c) Advertising ID (when ads are shown).</strong> ScanDeepFake shows ads through Unity LevelPlay (Unity Ads). When an ad is shown, Unity and its advertising partners may collect your device advertising ID and related ad-interaction data, as described in <a href="https://unity.com/legal/privacy-policy">Unity's Privacy Policy</a>. We do not receive your name or contact details from Unity.</p>
+
+<h2>2. What we never collect</h2>
+<p>We do not collect your name, email address, phone number, home address, location, contacts, or any account information. The app asks for no microphone or location permission. We do not sell any data, and we do not share your scanned files with anyone.</p>
+
+<h2>3. How long data is kept</h2>
+<p>Scanned photos and videos are deleted immediately after the scan finishes — they are not kept on the server at all. The daily scan count (a number, linked only to the Android ID) is kept on the server until the end of the calendar day, then resets. Advertising data is kept by Unity under its own policy.</p>
+
+<h2>4. Third parties</h2>
+<p>Your scan is processed by the ScanDeepFake detection server (Hugging Face Spaces) and, when needed, by Google's Gemini AI as a second opinion on the same server. No other third party receives your photo or video. Ads are served by Unity LevelPlay — see Unity's Privacy Policy linked above for what Unity collects.</p>
+
+<h2>5. Children</h2>
+<p>ScanDeepFake is a general-audience tool and is not directed at children under 13. We knowingly collect no personal information from children.</p>
+
+<h2>6. Your choices</h2>
+<p>You can stop using the app at any time. Because the app holds no account and no personal data, there is nothing to delete on our side: your scanned files are already deleted after each scan, and your daily scan count resets automatically at midnight. If you want the Android ID–linked scan count removed, email us at <a href="mailto:business.gundkatira@gmail.com">business.gundkatira@gmail.com</a> with your Android ID (found in your device settings or in the app's About screen on request) and we will delete it.</p>
+
+<h2>7. Changes to this policy</h2>
+<p>If this policy changes, the "Last updated" date above will change and the new policy will be posted on this page and inside the app.</p>
+
+<h2>8. Contact</h2>
+<p>Questions about this policy or about ScanDeepFake: <a href="mailto:business.gundkatira@gmail.com">business.gundkatira@gmail.com</a>.</p>
+</body>
+</html>`;
+app.get("/privacy-policy", (_req, res) => {
+  res.type("text/html; charset=utf-8").send(PRIVACY_POLICY_HTML);
+});
+
 // Vite middleware and static serving
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
