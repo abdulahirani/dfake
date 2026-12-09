@@ -404,20 +404,97 @@ async function callLocalDetect(
   }
 }
 
+// --- Multi-provider fallback chain (v1.5.1) ---
+// Order, automatic, no user action:
+//   (1) local SigLIP model (primary) — trusted alone at >=70% confidence
+//   (2) Gemini 3.5-flash-lite, key 1 (GEMINI_API_KEY — Gund's Google Cloud
+//       "flash" project, Free tier)
+//   (3) Gemini 3.5-flash-lite, key 2 (GEMINI_API_KEY_2 — Gund's Google
+//       Cloud "reward" project, set by HIM in Space Settings; the code
+//       only reads it from the env, never hardcodes any key, and works
+//       fine when it is NOT set)
+//   (4) local SigLIP verdict as the last resort (already existed)
+// On a Gemini 429 (quota) / 404 / 5xx / timeout, the chain IMMEDIATELY
+// tries the next key instead of failing the scan. Each key gets a short
+// 30 s timeout so one dead provider cannot hang the scan.
+// WHY NO OTHER PROVIDER: Hugging Face Inference Providers is NOT in the
+// chain — free accounts get NO monthly inference credits (HF pricing
+// docs, verified 10 Dec 2026) and the API returns HTTP 402 unless
+// credits are bought or the account is PRO (already proven in the Space
+// logs 9 Dec 2026). Every other vision API (OpenRouter, Groq, Together,
+// Replicate) needs its own API key — a new account the user has not
+// approved. So the chain rotates Gund's OWN Gemini keys across his OWN
+// Google Cloud projects only — never anyone else's key.
+// DISABLE_GEMINI=1 (env) skips Gemini entirely — for testing the
+// fallback, and as an emergency kill-switch. The /api/detect contract
+// is unchanged: same JSON fields; only "source" now names the provider
+// that ACTUALLY answered ("gemini-vision" | "gemini-vision-key2" |
+// "local-siglip"). Failure reasons are logged as short classifications
+// only (status code + kind) — error bodies are never logged, so no key
+// or secret can leak into the logs.
+
 interface GeminiVerdict {
   detected: boolean;
   confidence: number;
   reasons: string[];
 }
 
-async function geminiReview(
+interface GeminiKeyConfig {
+  label: "key1" | "key2";
+  source: "gemini-vision" | "gemini-vision-key2";
+  key: string;
+}
+
+function geminiKeys(): GeminiKeyConfig[] {
+  const keys: GeminiKeyConfig[] = [];
+  const k1 = (process.env.GEMINI_API_KEY || "").trim();
+  if (k1) keys.push({ label: "key1", source: "gemini-vision", key: k1 });
+  const k2 = (process.env.GEMINI_API_KEY_2 || "").trim();
+  if (k2) keys.push({ label: "key2", source: "gemini-vision-key2", key: k2 });
+  return keys;
+}
+
+function geminiDisabled(): boolean {
+  return (process.env.DISABLE_GEMINI || "").trim() === "1";
+}
+
+// In-memory provider stats (reset on container restart — they are
+// visibility, not billing). No key value, prefix, or error body is
+// ever stored here.
+const providerStats = {
+  geminiSuccess: 0,
+  geminiFail: 0,
+  fallbackUsedCount: 0,
+  lastGeminiError: null as string | null,
+  lastGeminiErrorAt: null as string | null,
+  lastFallbackAt: null as string | null,
+};
+
+/** Short failure classification for logs/health — never the raw body. */
+function classifyGeminiFailure(status: number | null, err: unknown): string {
+  if (err && (err as { name?: string }).name === "AbortError") return "timeout";
+  if (status === 429) return "quota_exceeded_429";
+  if (status === 404) return "model_not_found_404";
+  if (status === 400) return "bad_request_400";
+  if (status === 401 || status === 403) return "unauthorized_401_403";
+  if (status && status >= 500) return `server_error_${status}`;
+  if (status) return `http_${status}`;
+  return "network_error";
+}
+
+type GeminiAttempt =
+  | { ok: true; verdict: GeminiVerdict }
+  | { ok: false; failure: string };
+
+async function geminiReviewWithKey(
   buffer: Buffer,
-  mime: string
-): Promise<GeminiVerdict | null> {
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  if (!apiKey) return null;
+  mime: string,
+  apiKey: string
+): Promise<GeminiAttempt> {
+  // Short per-key timeout (30 s): live Gemini reviews take ~10 s, and
+  // one dead key must not hang the scan while the next key waits.
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60000);
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const prompt = `You are a forensic image analyst. Examine this image for AI-generation / deepfake signs: unnatural hands, teeth, eyes, skin texture, lighting/shadow mismatch, blending or warping at face edges, garbled text, inconsistent reflections. Reply with ONLY this JSON object, no other text: {"detected": true/false, "confidence": 0-100, "reasons": ["short reason", "..."]}. "detected" is true only if the image looks AI-generated or manipulated; false if it looks like an authentic real photo. "confidence" is your confidence in that call (0-100). Give 2-4 short reasons.`;
     const res = await fetch(
@@ -453,33 +530,84 @@ async function geminiReview(
       }
     );
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      console.error(`Gemini review HTTP ${res.status}: ${errBody.slice(0, 200)}`);
-      return null;
+      // Classify by status only — the error body is never read or logged.
+      return { ok: false, failure: classifyGeminiFailure(res.status, null) };
     }
     const json: any = await res.json();
     const text: string =
       json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    if (!text) return null;
+    if (!text) return { ok: false, failure: "empty_response" };
     const cleaned = text.replace(/```json|```/g, "").trim();
     const parsed = JSON.parse(cleaned);
     if (
       typeof parsed.detected !== "boolean" ||
       typeof parsed.confidence !== "number"
     ) {
-      return null;
+      return { ok: false, failure: "bad_response_shape" };
     }
     const confidence = Math.max(0, Math.min(100, Math.round(parsed.confidence)));
     const reasons = Array.isArray(parsed.reasons)
       ? parsed.reasons.filter((r: unknown) => typeof r === "string").slice(0, 4)
       : [];
-    return { detected: parsed.detected, confidence, reasons };
+    return {
+      ok: true,
+      verdict: { detected: parsed.detected, confidence, reasons },
+    };
   } catch (err) {
-    console.error("Gemini review failed:", err);
-    return null;
+    return { ok: false, failure: classifyGeminiFailure(null, err) };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Try the Gemini keys in order; on any failure move to the next key
+ * immediately. Returns the verdict + the source label of the key that
+ * ACTUALLY answered, or null when no Gemini key answered (caller then
+ * falls back to the local verdict). Every hop is logged.
+ */
+async function geminiReviewChain(
+  buffer: Buffer,
+  mime: string
+): Promise<{ verdict: GeminiVerdict; source: "gemini-vision" | "gemini-vision-key2" } | null> {
+  if (geminiDisabled()) {
+    console.log("Gemini review disabled (DISABLE_GEMINI=1) — skipping to local verdict.");
+    return null;
+  }
+  const keys = geminiKeys();
+  if (keys.length === 0) {
+    console.log("Gemini review skipped — no GEMINI_API_KEY configured.");
+    return null;
+  }
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const attempt = await geminiReviewWithKey(buffer, mime, k.key);
+    if (attempt.ok) {
+      providerStats.geminiSuccess += 1;
+      if (i > 0) {
+        // A later key answered after an earlier one failed: fallback used.
+        providerStats.fallbackUsedCount += 1;
+        providerStats.lastFallbackAt = new Date().toISOString();
+        console.log(`Gemini review answered by ${k.label} (source ${k.source}) after earlier key failed.`);
+      }
+      return { verdict: attempt.verdict, source: k.source };
+    }
+    providerStats.geminiFail += 1;
+    providerStats.lastGeminiError = `${k.label}:${attempt.failure}`;
+    providerStats.lastGeminiErrorAt = new Date().toISOString();
+    if (i + 1 < keys.length) {
+      console.log(
+        `Gemini review ${k.label} failed (${attempt.failure}) — trying ${keys[i + 1].label}.`
+      );
+    } else {
+      console.log(
+        `Gemini review ${k.label} failed (${attempt.failure}) — no more Gemini keys, falling back to local verdict.`
+      );
+      providerStats.fallbackUsedCount += 1;
+      providerStats.lastFallbackAt = new Date().toISOString();
+    }
+  }
+  return null;
 }
 
 // API Endpoints
@@ -516,6 +644,58 @@ app.get("/api/ads-config", (_req, res) => {
     mrec: true,
     interstitial: true,
     rewarded: true,
+  });
+});
+
+// --- Provider health + Gemini fallback visibility (v1.5.1) ---
+// GET /api/provider-health -> which detection providers are configured,
+// whether Gemini is exhausted, and how often a fallback took over — so
+// Gund can SEE it when a Gemini quota runs out instead of guessing.
+// NOTE: this is NOT the existing GET /api/health above — that one is
+// the webapp's package-integrity check (x-app-id gated) and is left
+// untouched. This endpoint exposes NO key value, prefix, or error body:
+// lastError is only "key1:quota_exceeded_429"-style classifications.
+// Stats are in-memory (reset on container restart) — visibility, not
+// billing.
+app.get("/api/provider-health", async (_req, res) => {
+  const keys = geminiKeys();
+  let localReady: boolean | null = null;
+  try {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 3000);
+    const r = await fetch(`${LOCAL_DETECT_URL}/health`, {
+      signal: controller.signal,
+    });
+    clearTimeout(t);
+    localReady = r.ok;
+  } catch {
+    localReady = null;
+  }
+  res.json({
+    status: "ok",
+    chain: [
+      "local-siglip",
+      "gemini-vision (key1)",
+      "gemini-vision-key2 (key2, if set)",
+      "local-siglip (last resort)",
+    ],
+    local: {
+      ready: localReady,
+      model: HF_MODEL_ID,
+      confidenceThreshold: LOCAL_CONFIDENCE_THRESHOLD,
+    },
+    gemini: {
+      keysConfigured: keys.length,
+      disabled: geminiDisabled(),
+      model: GEMINI_MODEL,
+      lastError: providerStats.lastGeminiError,
+      lastErrorAt: providerStats.lastGeminiErrorAt,
+      fallbackUsedCount: providerStats.fallbackUsedCount,
+      lastFallbackAt: providerStats.lastFallbackAt,
+      successCount: providerStats.geminiSuccess,
+      failCount: providerStats.geminiFail,
+    },
+    localOnly: keys.length === 0,
   });
 });
 
@@ -879,16 +1059,20 @@ app.post("/api/detect", (req, res) => {
       console.log("Local model unavailable — asking Gemini review.");
     }
 
-    // 2) Secondary: Gemini vision forensic review (server-side key only),
+    // 2) Secondary: Gemini vision forensic review (server-side keys only),
     // used when the local model is unavailable or low-confidence.
-    const gemini = await geminiReview(buffer, verifiedImageMime);
-    if (gemini) {
+    // The chain tries key 1, then key 2 (if set) — a 429/404/5xx/timeout
+    // on one key moves to the next immediately instead of failing the
+    // scan. "source" names the key that ACTUALLY answered.
+    const geminiResult = await geminiReviewChain(buffer, verifiedImageMime);
+    if (geminiResult) {
+      const gemini = geminiResult.verdict;
       const scansLeft = countCompletedScan(deviceId, scanId);
       return res.json({
         detected: gemini.detected,
         confidence: gemini.confidence,
         model: `${HF_MODEL_ID} + Gemini vision review`,
-        source: "gemini-vision",
+        source: geminiResult.source,
         note: GEMINI_REVIEW_NOTE,
         topLabel: gemini.detected ? "Fake" : "Real",
         predictions: [
