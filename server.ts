@@ -519,6 +519,205 @@ app.get("/api/ads-config", (_req, res) => {
   });
 });
 
+// --- Server-side daily scan quota (v1.5.0, abuse-proof vs the old
+// device-local counter) ---
+// WHY: the old limit lived in the app's SharedPreferences, date-keyed —
+// clear app data / uninstall / reinstall reset it to 5 free scans.
+// The quota now lives HERE, keyed by the device identifier the app
+// sends in the X-Device-Id header (Settings.Secure.ANDROID_ID —
+// stable across uninstall/reinstall on the same device; only a
+// factory reset changes it).
+// RULES:
+//  - 5 free scans per device per PKT calendar day (server date, Asia/Karachi).
+//  - Counted ONLY on a completed detection (a verdict is returned).
+//    Network failures, validation errors (400/422), "Scan unavailable"
+//    (503) and a 429 itself never consume a scan.
+//  - A rewarded ad grants +5 for that device-day via POST /api/reward,
+//    called by the app ONLY after the LevelPlay rewarded callback.
+//  - One video scan = ONE counted scan: the app sends the same
+//    X-Scan-Id (one UUID per scan) on every frame call of that scan;
+//    a scanId already counted today is not counted again, and its
+//    later frames bypass the 429 check (they belong to the same scan).
+//  - Clients WITHOUT an X-Device-Id (the website, old app versions)
+//    are NOT quota-limited — the quota only applies when the app
+//    identifies its device. That keeps the web scanner working.
+// HONEST LIMITS (do not claim more): this stops CASUAL abuse (clear
+// data, uninstall/reinstall on the same phone). It does NOT stop a
+// determined attacker (factory reset, rooted/spoofed ANDROID_ID, many
+// devices). Stopping that needs accounts/sign-in — a later step.
+// STORAGE: a small JSON file. On the Space it lives in /data (the HF
+// Spaces persistent volume, which survives restarts/rebuilds) when
+// /data exists, otherwise ./quota.json next to the server. If neither
+// survives a restart (e.g. a fresh container without /data), counters
+// reset — that is the recorded caveat, not a silent guarantee. No
+// paid database is used. Entries for past days are pruned on load.
+const FREE_DAILY_SCANS = 5;
+const BONUS_PER_REWARD = 5;
+const QUOTA_FILE =
+  process.env.QUOTA_FILE?.trim() ||
+  (fs.pathExistsSync("/data")
+    ? "/data/scandeepfake-quota.json"
+    : path.join(process.cwd(), "quota.json"));
+
+interface QuotaEntry {
+  used: number;
+  bonus: number;
+  scanIds: string[];
+}
+type QuotaStore = Record<string, QuotaEntry>;
+
+function pktDate(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+/** ISO timestamp of the next midnight in PKT (when today's quota resets). */
+function nextMidnightPktIso(): string {
+  const today = pktDate();
+  const [y, m, d] = today.split("-").map(Number);
+  // Next PKT midnight = 00:00 PKT on the next PKT date = 19:00 UTC the day before.
+  return new Date(Date.UTC(y, m - 1, d + 1, 0, 0, 0) - 5 * 60 * 60 * 1000).toISOString();
+}
+
+function loadQuota(): QuotaStore {
+  try {
+    if (!fs.pathExistsSync(QUOTA_FILE)) return {};
+    const store = (fs.readJsonSync(QUOTA_FILE) || {}) as QuotaStore;
+    const today = pktDate();
+    let pruned = false;
+    for (const key of Object.keys(store)) {
+      if (!key.startsWith(today + "|")) {
+        delete store[key];
+        pruned = true;
+      }
+    }
+    if (pruned) saveQuota(store);
+    return store;
+  } catch (err) {
+    console.error("Quota store load failed (starting empty):", err);
+    return {};
+  }
+}
+
+function saveQuota(store: QuotaStore): void {
+  try {
+    fs.ensureDirSync(path.dirname(QUOTA_FILE));
+    fs.writeJsonSync(QUOTA_FILE, store);
+  } catch (err) {
+    console.error("Quota store save failed (quota will not persist):", err);
+  }
+}
+
+function quotaKey(date: string, deviceId: string): string {
+  return `${date}|${deviceId}`;
+}
+
+function quotaInfo(deviceId: string) {
+  const date = pktDate();
+  const store = loadQuota();
+  const entry: QuotaEntry = store[quotaKey(date, deviceId)] || {
+    used: 0,
+    bonus: 0,
+    scanIds: [],
+  };
+  const allowance = FREE_DAILY_SCANS + entry.bonus;
+  return {
+    deviceId,
+    date,
+    used: entry.used,
+    bonus: entry.bonus,
+    allowance,
+    scansLeft: Math.max(0, allowance - entry.used),
+    resetAt: nextMidnightPktIso(),
+  };
+}
+
+/** True when this device has already used up today's allowance. */
+function quotaExceeded(deviceId: string, scanId: string | null): boolean {
+  const info = quotaInfo(deviceId);
+  if (info.scansLeft > 0) return false;
+  // A scan already counted today may finish its remaining frames.
+  if (scanId) {
+    const store = loadQuota();
+    const entry = store[quotaKey(info.date, deviceId)];
+    if (entry && entry.scanIds.includes(scanId)) return false;
+  }
+  return true;
+}
+
+/**
+ * Count ONE completed detection for this device-day. Returns the new
+ * scansLeft, or -1 when no deviceId was supplied (no quota tracking).
+ * A scanId already counted today is NOT counted twice (video frames).
+ */
+function countCompletedScan(deviceId: string | null, scanId: string | null): number {
+  if (!deviceId) return -1;
+  const date = pktDate();
+  const store = loadQuota();
+  const key = quotaKey(date, deviceId);
+  const entry: QuotaEntry = store[key] || { used: 0, bonus: 0, scanIds: [] };
+  if (scanId && entry.scanIds.includes(scanId)) {
+    return Math.max(0, FREE_DAILY_SCANS + entry.bonus - entry.used);
+  }
+  entry.used += 1;
+  if (scanId) {
+    entry.scanIds.push(scanId);
+    if (entry.scanIds.length > 50) entry.scanIds = entry.scanIds.slice(-50);
+  }
+  store[key] = entry;
+  saveQuota(store);
+  return Math.max(0, FREE_DAILY_SCANS + entry.bonus - entry.used);
+}
+
+function cleanId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim();
+  return /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : null;
+}
+
+function deviceIdFromReq(req: express.Request): string | null {
+  return cleanId(req.headers["x-device-id"]);
+}
+
+function scanIdFromReq(req: express.Request): string | null {
+  return cleanId(req.headers["x-scan-id"]);
+}
+
+// GET /api/quota?deviceId=… -> today's quota for that device.
+app.get("/api/quota", (req, res) => {
+  const deviceId = cleanId(req.query.deviceId);
+  if (!deviceId) {
+    return res.status(400).json({ error: "deviceId query parameter is required." });
+  }
+  res.json(quotaInfo(deviceId));
+});
+
+// POST /api/reward {deviceId} -> +5 scans for that device-day.
+// Called by the Android app ONLY after a rewarded ad actually
+// completes (LevelPlay onAdRewarded callback). No auth token is used:
+// the grant is only +5 scans for one device-day, and a forged call
+// can at most grant scans to its own device id — the same thing a
+// rewarded ad would grant. (A server-side ad-verification callback
+// is a later hardening step, not this build.)
+app.post("/api/reward", (req, res) => {
+  const deviceId = cleanId(req.body?.deviceId);
+  if (!deviceId) {
+    return res.status(400).json({ error: "deviceId is required." });
+  }
+  const date = pktDate();
+  const store = loadQuota();
+  const key = quotaKey(date, deviceId);
+  const entry: QuotaEntry = store[key] || { used: 0, bonus: 0, scanIds: [] };
+  entry.bonus += BONUS_PER_REWARD;
+  store[key] = entry;
+  saveQuota(store);
+  res.json({ ...quotaInfo(deviceId), granted: BONUS_PER_REWARD });
+});
+
 app.get("/api/config", async (_req, res) => {
   const config = await loadConfig();
   res.json(config);
@@ -628,6 +827,20 @@ app.post("/api/detect", (req, res) => {
       });
     }
 
+    // Server-side daily quota (v1.5.0): checked AFTER validation, so
+    // invalid files / videos (400/422 above) never consume a scan and
+    // never get a 429. Only a valid image from an over-limit device
+    // gets 429 here — before any detection work is done.
+    const deviceId = deviceIdFromReq(req);
+    const scanId = scanIdFromReq(req);
+    if (deviceId && quotaExceeded(deviceId, scanId)) {
+      return res.status(429).json({
+        error: "daily_limit",
+        scansLeft: 0,
+        resetAt: nextMidnightPktIso(),
+      });
+    }
+
     // Supporting EXIF inspection only (never used for verdict)
     let metadata: Record<string, unknown> = {};
     try {
@@ -641,6 +854,11 @@ app.post("/api/detect", (req, res) => {
     // 1) Primary: local SigLIP model running inside this Space (no paid API).
     const local = await callLocalDetect(buffer, verifiedImageMime);
     if (local && local.confidence >= LOCAL_CONFIDENCE_THRESHOLD) {
+      // Completed detection: count it against the server quota (once
+      // per scan — a repeated X-Scan-Id, e.g. video frames, is not
+      // counted twice). scansLeft is echoed so the app can display the
+      // server's number instead of its own local counter.
+      const scansLeft = countCompletedScan(deviceId, scanId);
       return res.json({
         detected: local.detected,
         confidence: local.confidence,
@@ -650,6 +868,7 @@ app.post("/api/detect", (req, res) => {
         predictions: local.predictions,
         filename: req.file.originalname,
         metadata,
+        ...(deviceId ? { scansLeft } : {}),
       });
     }
     if (local) {
@@ -664,6 +883,7 @@ app.post("/api/detect", (req, res) => {
     // used when the local model is unavailable or low-confidence.
     const gemini = await geminiReview(buffer, verifiedImageMime);
     if (gemini) {
+      const scansLeft = countCompletedScan(deviceId, scanId);
       return res.json({
         detected: gemini.detected,
         confidence: gemini.confidence,
@@ -680,6 +900,7 @@ app.post("/api/detect", (req, res) => {
         reasons: gemini.reasons,
         filename: req.file.originalname,
         metadata,
+        ...(deviceId ? { scansLeft } : {}),
       });
     }
 
@@ -696,6 +917,7 @@ app.post("/api/detect", (req, res) => {
       console.log(
         `Gemini review unavailable — returning local verdict (${local.confidence}%, low confidence).`
       );
+      const scansLeft = countCompletedScan(deviceId, scanId);
       return res.json({
         detected: local.detected,
         confidence: local.confidence,
@@ -706,6 +928,7 @@ app.post("/api/detect", (req, res) => {
         predictions: local.predictions,
         filename: req.file.originalname,
         metadata,
+        ...(deviceId ? { scansLeft } : {}),
       });
     }
 

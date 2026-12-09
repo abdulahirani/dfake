@@ -10,6 +10,8 @@ pids
 *.pid
 *.seed
 *.pid.lock
+# Server-side scan quota store (per-device daily counters, incl. test data)
+quota.json
 
 # Dependency directories
 node_modules/

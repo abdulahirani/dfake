@@ -33,6 +33,17 @@ Define in your server environment / `.env` (never committed):
 
 **To turn ads on later (Gund, no APK rebuild needed):** Hugging Face Space → Settings → Variables → add `ADS_ENABLED` = `1` → restart the Space (Settings → "Restart Space" / factory reboot). The app will pick the new value up on its next launch. Turning ads off is the same step with `ADS_ENABLED` = `0` (or delete the variable). Note: v1.3.0 already ships with the real LevelPlay App Key (`2a6390aed`) + 4 ad-unit IDs, so flipping this flag is the only step needed — but verify fill with the LevelPlay test suite on a real device first (mediation needs a demand network enabled in the dashboard).
 
+## Server-side daily scan quota (Android app v1.5.0)
+
+The old limit lived in the app's SharedPreferences — clear app data / uninstall / reinstall reset it. The quota now lives on this server, keyed by the device identifier the app sends in the `X-Device-Id` header (`Settings.Secure.ANDROID_ID` — stable across uninstall/reinstall on the same device; only a factory reset changes it).
+
+- `GET /api/quota?deviceId=…` → `{"deviceId","date","used","bonus","allowance","scansLeft","resetAt"}` (PKT calendar day, `resetAt` = next midnight PKT).
+- `POST /api/reward {"deviceId"}` → grants +5 scans for that device-day. Called by the app ONLY after a rewarded ad actually completes.
+- `POST /api/detect` with `X-Device-Id`: 5 free scans per device per PKT day; a completed detection counts once (a video scan sends one `X-Scan-Id` per scan, so its frames are not counted separately); network failures, validation errors (400/422) and "Scan unavailable" (503) never consume a scan. Over the limit → HTTP 429 `{"error":"daily_limit","scansLeft":0,"resetAt":"..."}`. Successful verdicts echo `scansLeft`.
+- Clients without `X-Device-Id` (the website, old app versions) are not quota-limited.
+- Storage: a small JSON file — `/data/scandeepfake-quota.json` on the Space (HF persistent volume, survives restarts) when `/data` exists, else `./quota.json`. If the file does not survive a restart, counters reset — that is the caveat, not a guarantee. No paid database.
+- Honest limit: this stops casual abuse (clear data, reinstall on the same phone). It does NOT stop a determined attacker (factory reset, rooted/spoofed ID, many devices) — stopping that needs accounts/sign-in, a later step.
+
 ## Known Limitations
 
 - Heavily compressed social screenshots, filters, or unsupported browser video codecs (e.g., certain `.avi` streams) reduce accuracy or prevent frame extraction.
