@@ -25,6 +25,13 @@ Define in your server environment / `.env` (never committed):
 
 - `HF_TOKEN`: Hugging Face Inference API token used by `server.ts` and `app.py` to query `prithivMLmods/deepfake-detector-model-v1`.
 - `ADMIN_TOKEN`: Required secret token for admin write routes (`/api/config`, `/api/posts`). No default fallback token exists.
+- `ADS_ENABLED`: Controls Unity Ads in the ScanDeepFake Android app via `GET /api/ads-config` (`"1"` or `"true"` = ads on, anything else / unset = ads off, default). This is separate from `config.json`'s `settings.adsEnabled`, which controls AdSense on the website.
+
+## App ads config (Android app, v1.3.0)
+
+`GET /api/ads-config` returns `{"adsEnabled": false, "provider": "unity", "banner": true, "mrec": true, "interstitial": true, "rewarded": true}`. The app fetches this on launch and shows **no ad slot at all** unless `adsEnabled` is `true` **and** a real Unity Game ID is set in the app — the fetch failing also means ads off (fail-closed).
+
+**To turn ads on later (Gund, no APK rebuild needed):** Hugging Face Space → Settings → Variables → add `ADS_ENABLED` = `1` → restart the Space (Settings → "Restart Space" / factory reboot). The app will pick the new value up on its next launch. Turning ads off is the same step with `ADS_ENABLED` = `0` (or delete the variable). Note: ads still need a real Unity Game ID in the app build — the server flag alone cannot show ads if the app has only the placeholder Game ID.
 
 ## Known Limitations
 

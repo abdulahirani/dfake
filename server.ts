@@ -493,6 +493,32 @@ app.get("/api/health", (req, res) => {
     .json({ status: "unauthorized", detail: "Package integrity check failed" });
 });
 
+// --- App ads config (ScanDeepFake Android app, v1.3.0) ---
+// GET /api/ads-config -> {"adsEnabled": false, "provider": "unity",
+//                        "banner": true, "mrec": true,
+//                        "interstitial": true, "rewarded": true}
+// NOTE: this is NOT config.json's settings.adsEnabled (line ~57) — that
+// flag controls AdSense on the WEBSITE. This endpoint controls Unity Ads
+// in the Android app only, and is driven by the ADS_ENABLED env var so
+// ads can be flipped without an app update:
+//   ADS_ENABLED=1 (or "true")  -> adsEnabled: true
+//   anything else / unset       -> adsEnabled: false (default, fail-closed)
+// The app fetches this on launch and shows NO ad slot at all unless
+// adsEnabled is true AND a real Unity Game ID is set in the app.
+// Detection (/api/detect) is untouched by this endpoint.
+app.get("/api/ads-config", (_req, res) => {
+  const raw = (process.env.ADS_ENABLED || "").trim().toLowerCase();
+  const adsEnabled = raw === "1" || raw === "true";
+  res.json({
+    adsEnabled,
+    provider: "unity",
+    banner: true,
+    mrec: true,
+    interstitial: true,
+    rewarded: true,
+  });
+});
+
 app.get("/api/config", async (_req, res) => {
   const config = await loadConfig();
   res.json(config);
