@@ -31,7 +31,7 @@ Define in your server environment / `.env` (never committed):
 
 `GET /api/ads-config` returns `{"adsEnabled": false, "provider": "levelplay", "banner": true, "mrec": true, "interstitial": true, "rewarded": true}`. The app fetches this on launch and shows **no ad slot at all** unless `adsEnabled` is `true` **and** a real LevelPlay App Key is set in the app — the fetch failing also means ads off (fail-closed).
 
-**To turn ads on later (Gund, no APK rebuild needed):** Hugging Face Space → Settings → Variables → add `ADS_ENABLED` = `1` → restart the Space (Settings → "Restart Space" / factory reboot). The app will pick the new value up on its next launch. Turning ads off is the same step with `ADS_ENABLED` = `0` (or delete the variable). Note: ads still need a real LevelPlay App Key in the app build — the server flag alone cannot show ads if the app has only the placeholder App Key.
+**To turn ads on later (Gund, no APK rebuild needed):** Hugging Face Space → Settings → Variables → add `ADS_ENABLED` = `1` → restart the Space (Settings → "Restart Space" / factory reboot). The app will pick the new value up on its next launch. Turning ads off is the same step with `ADS_ENABLED` = `0` (or delete the variable). Note: v1.3.0 already ships with the real LevelPlay App Key (`2a6390aed`) + 4 ad-unit IDs, so flipping this flag is the only step needed — but verify fill with the LevelPlay test suite on a real device first (mediation needs a demand network enabled in the dashboard).
 
 ## Known Limitations
 
