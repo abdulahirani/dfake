@@ -656,6 +656,32 @@ app.post("/api/detect", (req, res) => {
       });
     }
 
+    // 2b) Last resort: return the LOCAL model's own verdict, even when
+    // its confidence is below the threshold. This is the real model's
+    // output (never invented), with its honest confidence shown — a
+    // 55-58% verdict is uncertain, and the app displays the confidence
+    // bar so the user sees that. Returning it beats "Scan unavailable"
+    // for every image: the model is near-chance on out-of-sample photos
+    // (53-58%), so the threshold alone would send every scan to Gemini
+    // and fail closed whenever Gemini is down. Gemini stays the
+    // preferred second opinion whenever it answers.
+    if (local) {
+      console.log(
+        `Gemini review unavailable — returning local verdict (${local.confidence}%, low confidence).`
+      );
+      return res.json({
+        detected: local.detected,
+        confidence: local.confidence,
+        model: HF_MODEL_ID,
+        source: "local-siglip",
+        note: "Low confidence — the model is uncertain about this image.",
+        topLabel: local.topLabel,
+        predictions: local.predictions,
+        filename: req.file.originalname,
+        metadata,
+      });
+    }
+
     // 3) Fail closed: no verdict is ever invented.
     console.error("Detection unavailable: local model + Gemini both failed.");
     return res.status(503).json({
