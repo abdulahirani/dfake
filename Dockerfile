@@ -22,10 +22,11 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip \
     && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --break-system-packages --no-cache-dir --upgrade pip \
     && python3 -m pip install --break-system-packages --no-cache-dir \
-        torch --index-url https://download.pytorch.org/whl/cpu \
+        "torch==2.5.1" --index-url https://download.pytorch.org/whl/cpu \
     && python3 -m pip install --break-system-packages --no-cache-dir \
-        transformers pillow huggingface_hub
+        "transformers==4.50.0" "pillow>=10.2.0" "huggingface_hub>=0.25.0"
 
 RUN chown node:node /app
 USER node
