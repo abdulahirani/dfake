@@ -27,7 +27,7 @@ const LOCAL_CONFIDENCE_THRESHOLD = Number(
 // Gemini vision (secondary only): used when the local model is unavailable
 // or its confidence is below the threshold. Key is server-side only
 // (GEMINI_API_KEY env secret), never in the frontend or the APK.
-const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 const GEMINI_REVIEW_NOTE =
   "AI visual review, not a certified forensic verdict.";
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB strict limit
@@ -443,8 +443,9 @@ async function geminiReview(
             },
           ],
           generationConfig: {
+            // Note: temperature/top_p/top_k are deprecated/ignored for
+            // gemini-3.5-flash-lite, so they are deliberately not sent.
             responseMimeType: "application/json",
-            temperature: 0.2,
             maxOutputTokens: 512,
           },
         }),
